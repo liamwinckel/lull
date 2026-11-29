@@ -78,6 +78,8 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
                 self?.run(String(format: "window.__lullNote && window.__lullNote(%.2f)", v))
             }
             NowPlaying.shared.onToggle = { [weak self] on in self?.run("window.__lullSetSound && window.__lullSetSound(\(on))") }
+            // sound switched natively (island button, sleep timer): keep the lamp's sound switch in step
+            LullAudio.shared.onPlayingChanged = { [weak self] on in self?.run("window.__lullSetSound && window.__lullSetSound(\(on))") }
 
         case "fx":
             LullAudio.shared.fx(b["k"] as? String ?? "plip", size: Float(num(b["s"])), merge: b["m"] as? Bool ?? false,

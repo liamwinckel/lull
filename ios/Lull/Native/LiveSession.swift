@@ -12,7 +12,7 @@ final class LiveSession {
     private var ticker: Task<Void, Never>?
     private var session: (name: String, end: Date)?
     private var inBackground = false
-    private static let cycle: TimeInterval = 6     // fewer updates: iOS throttles a Live Activity that updates too often         // one stretch or shrink of the lava, in seconds
+    private static let cycle: TimeInterval = 6     // one stretch or shrink of the lava (fewer updates: iOS throttles frequent ones)
     private var cycleStart = Date(), growing = true
     var playing = false { didSet { if playing != oldValue { refresh() } } }
     var palette = LullShared.palette { didSet { if palette != oldValue { push() } } }
@@ -74,7 +74,8 @@ final class LiveSession {
                 guard let self else { return }
                 // wait out the rest of this stretch, then turn around (so the motion never breaks)
                 let left = self.cycleStart.addingTimeInterval(Self.cycle).timeIntervalSinceNow
-                try? await Task.sleep(nanoseconds: UInt64(max(0.5, left) * 1_000_000_000))
+                let ticking = self.inBackground && self.playing
+                try? await Task.sleep(nanoseconds: UInt64((ticking ? max(0.5, left) : 2) * 1_000_000_000))   // idle: check gently
                 if self.inBackground && self.playing {
                     self.growing.toggle(); self.cycleStart = Date(); self.push()
                 }

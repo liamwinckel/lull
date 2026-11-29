@@ -48,8 +48,20 @@ final class LullAudio {
     }
 
     // MARK: settings from the lamp
+    private var lastVolume: Float = 0.8
+    /// Play / pause from outside the lamp (the Live Activity button, or the sleep timer running out).
+    /// The web lamp can be asleep in the background, so the sound is switched right here, natively.
+    func setPlaying(_ v: Bool) {
+        on = v
+        synth.masterT = v ? lastVolume * 0.9 : 0
+        NowPlaying.shared.playing = v && lastVolume > 0.001
+        if v { startEngine() } else { stopEngineSoon() }
+        onPlayingChanged?(v)
+    }
+    var onPlayingChanged: ((Bool) -> Void)?
+
     func update(on: Bool, volume: Float, ambVol: Float, scape: String, music: String, musicVol: Float, hz: Double, hzVol: Float) {
-        self.on = on; self.music = music; self.musicVol = musicVol
+        self.on = on; self.music = music; self.musicVol = musicVol; self.lastVolume = volume
         synth.masterT = on ? volume * 0.9 : 0
         synth.ambT = ambVol * 1.4
         synth.setScape(scape)
@@ -181,7 +193,10 @@ final class LullAudio {
     }
     private func tick(_ dt: Double) {
         if let at = sleepAt, Date() > at {
-            synth.sleepT = Float(max(0, 1 - Date().timeIntervalSince(at) / 40))
+            let left = 1 - Date().timeIntervalSince(at) / 40
+            synth.sleepT = Float(max(0, left))
+            // faded all the way out: actually stop, so the phone isn't playing silence all night
+            if left <= 0 { sleepAt = nil; if on { setPlaying(false) }; synth.sleepT = 1; return }
         } else { synth.sleepT = 1 }
         guard on, music != "off", musicVol > 0.001 else { return }
         nextNote -= dt
