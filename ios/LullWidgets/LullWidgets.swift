@@ -197,7 +197,13 @@ struct LavaField: View {
             }
             ZStack {
                 if liquid { LinearGradient(colors: [Color(hex: p.liqTop), Color(hex: p.liqBot)], startPoint: .top, endPoint: .bottom) }
-                if glow { hot.mask(wax).blur(radius: u * 0.12).opacity(0.45) }
+                // the lava lights the liquid around it: a soft glow under every blob that glides with it,
+                // so the light shifts as the wax moves (brighter where blobs gather)
+                ForEach(0..<bl.count, id: \.self) { i in
+                    let d = balls[i].r * 2
+                    Circle().fill(RadialGradient(colors: [hot.opacity(glow ? 0.42 : 0.3), hot.opacity(0)], center: .center, startRadius: d * 0.2, endRadius: d * 1.35))
+                        .frame(width: d * 2.7, height: d * 2.7).position(x: balls[i].x, y: balls[i].y)
+                }
                 ZStack {
                     LinearGradient(colors: [cool, hot], startPoint: .top, endPoint: .bottom)
                     LinearGradient(colors: [.white.opacity(0.16), .clear, .black.opacity(0.26)], startPoint: .top, endPoint: .bottom)
@@ -265,10 +271,13 @@ struct MiniLamp: View {
             let hot = Color(hex: p.hot), cool = Color(hex: p.cool)
             let lw = min(w, h * 0.42)            // the lamp keeps its proportions in any widget shape
             let glass = Trapezoid(topRatio: 0.62, flip: true)
+            // where the wax is right now (0 top … 1 bottom), so the lamp's light rises and falls with it
+            let lift = LavaMotion.blobs(at: t, count: 5).map(\.y).reduce(0, +) / 5
             ZStack {
                 // the lamp's light on whatever is behind it
                 Ellipse().fill(RadialGradient(colors: [hot.opacity(0.55), hot.opacity(0)], center: .center, startRadius: 0, endRadius: lw))
-                    .frame(width: lw * 2.2, height: h * 0.9).offset(y: h * 0.04)
+                    .frame(width: lw * 2.2, height: h * 0.9).offset(y: h * (lift - 0.5) * 0.5)
+                    .animation(.linear(duration: LavaProvider.step), value: t)
                 VStack(spacing: 0) {
                     MetalPart(shape: Trapezoid(topRatio: 0.45), hot: hot)
                         .frame(width: lw * 0.42, height: h * 0.14)
@@ -327,7 +336,6 @@ struct LampWidgetIntent: WidgetConfigurationIntent {
     static var description = IntentDescription("Choose how the lamp looks.")
     @Parameter(title: "Style", default: .lava) var style: LampStyle
     @Parameter(title: "Session buttons", default: false) var buttons: Bool
-    @Parameter(title: "Glass background", default: false) var glass: Bool
 }
 
 struct LavaEntry: TimelineEntry {
@@ -335,19 +343,18 @@ struct LavaEntry: TimelineEntry {
     let palette: LullShared.Palette
     let style: LampStyle
     let buttons: Bool
-    var glass = false
 }
 
 struct LavaProvider: AppIntentTimelineProvider {
     static let step: TimeInterval = 2, frames = 300     // a new frame every 2 s, for 10 minutes, then iOS refreshes it
     func placeholder(in context: Context) -> LavaEntry { LavaEntry(date: .now, palette: .init(), style: .lava, buttons: false) }
     func snapshot(for c: LampWidgetIntent, in context: Context) async -> LavaEntry {
-        LavaEntry(date: .now, palette: LullShared.palette, style: c.style, buttons: c.buttons, glass: c.glass)
+        LavaEntry(date: .now, palette: LullShared.palette, style: c.style, buttons: c.buttons)
     }
     func timeline(for c: LampWidgetIntent, in context: Context) async -> Timeline<LavaEntry> {
         let now = Date(), p = LullShared.palette
         let entries = (0..<Self.frames).map {
-            LavaEntry(date: now.addingTimeInterval(Double($0) * Self.step), palette: p, style: c.style, buttons: c.buttons, glass: c.glass)
+            LavaEntry(date: now.addingTimeInterval(Double($0) * Self.step), palette: p, style: c.style, buttons: c.buttons)
         }
         return Timeline(entries: entries, policy: .atEnd)
     }
@@ -358,16 +365,7 @@ struct LampWidget: Widget {
         AppIntentConfiguration(kind: "LullLamp", intent: LampWidgetIntent.self, provider: LavaProvider()) { entry in
             LampWidgetView(entry: entry)
                 .containerBackground(for: .widget) {
-                    if entry.glass {
-                        // see-through: the wallpaper shows behind the lava, under a thin pane of glass
-                        ZStack {
-                            Color.clear
-                            LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.03), .white.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                            ContainerRelativeShape().strokeBorder(LinearGradient(colors: [.white.opacity(0.5), .white.opacity(0.08), .white.opacity(0.25)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
-                        }
-                    } else {
-                        LinearGradient(colors: [Color(hex: entry.palette.liqTop), .black], startPoint: .top, endPoint: .bottom)
-                    }
+                    LinearGradient(colors: [Color(hex: entry.palette.liqTop), .black], startPoint: .top, endPoint: .bottom)
                 }
                 .widgetURL(URL(string: "lull://open"))
         }
@@ -375,18 +373,23 @@ struct LampWidget: Widget {
         .description("Slowly moving lava in your lamp's colours. Long-press and choose Edit Widget for full screen or lamp.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
         .contentMarginsDisabled()
+        .containerBackgroundRemovable(true)   // iOS may drop the background (StandBy, Clear Home Screens)
     }
 }
 
 struct LampWidgetView: View {
     @Environment(\.widgetFamily) private var family
+    @Environment(\.showsWidgetContainerBackground) private var showsBackground
+    @Environment(\.widgetRenderingMode) private var renderingMode
     let entry: LavaEntry
     private var t: Double { entry.date.timeIntervalSince1970 }
     var body: some View {
         let showButtons = entry.buttons && family != .systemSmall
         ZStack(alignment: .bottomLeading) {
             if entry.style == .lava {
-                LavaField(p: entry.palette, t: t, count: 7, scale: 0.85, topPool: false, liquid: !entry.glass)   // big and small blobs that meet and part
+                // with the Home Screen set to Clear or Tinted, iOS supplies the glass: show just the lava on it
+                LavaField(p: entry.palette, t: t, count: 7, scale: 0.85, topPool: false, liquid: showsBackground && renderingMode == .fullColor)
+                    .widgetAccentable()
                 if showButtons { buttons(vertical: false).padding(12) }
             } else if showButtons && family == .systemMedium {
                 HStack(spacing: 14) {
