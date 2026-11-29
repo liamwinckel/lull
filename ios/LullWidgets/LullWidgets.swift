@@ -41,13 +41,17 @@ enum LavaMotion {
     static func blobs(at t: Double, count: Int) -> [Blob] {
         (0..<count).map { i in
             let fi = Double(i)
-            let period = 70 + fi * 13.0                   // seconds for one rise and fall
+            let period = 34 + fi * 7.0                    // seconds for one rise and fall (quicker than before)
             let ph = fi * 1.7
-            let rise = sin(2 * .pi * t / period + ph)
-            let y = 0.52 - 0.42 * rise                     // up and down the lamp
+            let a = 2 * .pi * t / period + ph
+            // mostly a steady glide (triangle wave) with a little sine for softness, so blobs don't
+            // linger at the top and bottom the way a pure sine wave makes them
+            let tri = 2 / Double.pi * asin(sin(a))
+            let rise = 0.75 * tri + 0.25 * sin(a)
+            let y = 0.5 - 0.36 * rise                      // stays between ~15% and ~85% of the height
             let x = 0.5 + (fi.truncatingRemainder(dividingBy: 2) == 0 ? -1 : 1) * (0.08 + 0.05 * fi.truncatingRemainder(dividingBy: 3))
                 + 0.1 * sin(2 * .pi * t / (period * 1.7) + ph * 2)
-            let d = (0.2 + 0.05 * fi.truncatingRemainder(dividingBy: 3)) * (1 + 0.1 * sin(2 * .pi * t / 23 + ph))
+            let d = (0.2 + 0.05 * fi.truncatingRemainder(dividingBy: 3)) * (1 + 0.1 * sin(2 * .pi * t / 17 + ph))
             return Blob(x: x, y: y, d: d)
         }
     }

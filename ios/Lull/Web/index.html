@@ -245,7 +245,7 @@
   .row.lbar,.row.lbar *{outline:none;-webkit-tap-highlight-color:transparent}
   /* colour strip: floats up the right side; touch anywhere on it */
   #vpick{position:absolute;inset:0;z-index:30;pointer-events:none}
-  .nativeonly{display:none} html.native .nativeonly{display:block}
+  .nativeonly{display:none} html.native .nativeonly{display:block} html.native .row.nativeonly{display:flex}
   #prompt{position:absolute;left:12%;right:12%;top:30%;text-align:center;z-index:5;pointer-events:none;color:#fff;
     font-size:20px;font-weight:300;line-height:1.4;letter-spacing:.02em;text-shadow:0 2px 18px rgba(0,0,0,.55);
     opacity:0;filter:blur(8px);transform:translateY(8px);transition:opacity 2.6s ease,filter 2.6s ease,transform 3s ease}
@@ -453,6 +453,7 @@
     </div>
     <div class="cpane" data-c="sound">
       <div class="chead swhead"><span>Sound</span><button class="switch" id="swSound" aria-label="Sound"></button></div>
+      <div class="row nativeonly"><span>Haptics</span><button class="switch" id="swHaptics" aria-label="Haptics"></button></div>
       <div class="row"><span>Volume</span><input type="range" id="vol" min="0" max="1" step="0.01"></div>
       <div class="chead" style="margin-top:10px"><span>Soundscape</span></div>
       <div class="seg" id="scapeSeg" style="grid-template-columns:repeat(5,1fr)"></div>
@@ -570,7 +571,8 @@ function applyTheme(id, instant) {
 const NATIVE = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.lull);
 const nat = (type, data) => { if (NATIVE) try { window.webkit.messageHandlers.lull.postMessage({ type, ...(data || {}) }); } catch (e) {} };
 let hapT = 0;
-const haptic = (k, gap) => { if (!NATIVE) return; const n = performance.now(); if (n - hapT < (gap || 90)) return; hapT = n; nat("haptic", { k }); };
+let hapticsOn = store.get("haptics", true);
+const haptic = (k, gap) => { if (!NATIVE || !hapticsOn) return; const n = performance.now(); if (n - hapT < (gap || 90)) return; hapT = n; nat("haptic", { k }); };
 if (NATIVE) document.documentElement.classList.add("native");
 
 /* ---------- settings ---------- */
@@ -1802,7 +1804,10 @@ const audio = (() => {
   // D major pentatonic, low and gentle
   const PENTA = [73.42, 82.41, 92.5, 110, 123.47, 146.83, 164.81, 185, 220, 246.94, 293.66, 329.63, 369.99, 440];
   const SCALE = [220, 261.63, 293.66, 329.63, 392, 440, 523.25, 587.33, 659.25];
+  let natOn = false;
   function init() {
+    // the iPhone app plays every sound natively: skip building the web sound graph (it made the first tap slow)
+    if (NATIVE) { if (!natOn) { natOn = true; level(); } return; }
     if (AC) return;
     try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
     try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
@@ -1902,6 +1907,7 @@ const audio = (() => {
   }
   const pick = (lo, hi) => PENTA[lo + Math.floor(Math.random() * (hi - lo))];
   function level() {
+    if (NATIVE && natOn) nat("audio", { on: soundOn, volume, ambVol, scape, music, musicVol, hz, hzVol });
     if (!AC) return;
     if (performance.now() < hushUntil) return;   // a home swipe is in progress: stay silent until it's clear
     master.gain.setTargetAtTime(soundOn ? volume * 0.9 * (1 - sleepFade) : 0, AC.currentTime, 0.5);
@@ -1909,7 +1915,6 @@ const audio = (() => {
     popBus.gain.setTargetAtTime(popVol * 1.4, AC.currentTime, 0.1);
     toneBus.gain.setTargetAtTime(toneVol * 1.4, AC.currentTime, 0.1);
     lavaBus.gain.setTargetAtTime(lavaVol * 1.6, AC.currentTime, 0.1);
-    nat("audio", { on: soundOn, volume, ambVol, scape, music, musicVol, hz, hzVol });
     if (scapeG.drone) {
       for (const k in scapeG) scapeG[k].gain.setTargetAtTime(k === scape && !NATIVE ? 1 : 0, AC.currentTime, 1.4);
       musicBus.gain.setTargetAtTime(NATIVE ? 0 : musicVol * 1.5, AC.currentTime, 0.2);
@@ -2174,6 +2179,7 @@ function syncUI() {
   $("#amt").value = amount; $("#part").value = particles; $("#light").value = light; $("#shadow").value = shadow;
   $("#swSound").classList.toggle("on", soundOn);
   $("#swCue").classList.toggle("on", cueOn);
+  $("#swHaptics").classList.toggle("on", hapticsOn);
   $("#swMotion").classList.toggle("on", motionOn);
   $("#motionSens").value = motionSens; $("#motionRow").style.display = motionOn ? "" : "none";
   $("#vol").value = volume;
@@ -2699,6 +2705,7 @@ $("#swMotion").onclick = () => { motionOn = !motionOn; store.set("motion", motio
 $("#motionSens").addEventListener("input", e => { motionSens = +e.target.value; store.set("motionSens", motionSens); });
 // iOS only lets a tap ask for motion access: if it hasn't been granted yet, try again on the next touch
 canvas.addEventListener("touchend", () => { if (motionOn && started && !motionOK && !motionHeard) askMotion(); }, { passive: true });
+$("#swHaptics").onclick = () => { hapticsOn = !hapticsOn; store.set("haptics", hapticsOn); syncUI(); if (hapticsOn) { hapT = 0; haptic("light"); } };
 $("#swCue").onclick = () => {
   cueOn = !cueOn; store.set("cue", cueOn);
   if (!cueOn) cueEl.style.opacity = 0; else if (breathPhase >= 0) showCue(PHASE_LABEL[breathPhase]);
@@ -3126,7 +3133,7 @@ document.addEventListener("dblclick", e => e.preventDefault());
 function heal() {
   appEl.style.display = "none"; void appEl.offsetHeight; appEl.style.display = "";
   resize();
-  $("#ver").textContent = `Lull v65 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
+  $("#ver").textContent = `Lull v66 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
 }
 let wakeLock = null;
 async function keepAwake() { try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} }

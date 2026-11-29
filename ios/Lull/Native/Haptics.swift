@@ -2,27 +2,46 @@ import UIKit
 import CoreHaptics
 
 /// Soft taps that match what the lava is doing, played with Core Haptics
-/// (precise and reliable, and fine alongside the app's sound). Falls back to simple taps if needed.
+/// (precise, and independent of the app's sound). Falls back to simple taps if needed.
 @MainActor
 final class Haptics {
     static let shared = Haptics()
     private var engine: CHHapticEngine?
+    private var running = false, starting = false
+    private var waiting: [(Float, Float)] = []
     private let supported = CHHapticEngine.capabilitiesForHardware().supportsHaptics
     private let fallback = UIImpactFeedbackGenerator(style: .light)
 
-    private init() { start() }
+    private init() {
+        // iOS stops the haptic engine whenever the app steps away; wake it again on return
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { Haptics.shared.wake() }
+        }
+        wake()
+    }
 
-    private func start() {
-        guard supported else { return }
-        do {
-            let e = try CHHapticEngine()
-            e.playsHapticsOnly = true                 // haptics only: never touches the app's audio
-            e.isAutoShutdownEnabled = true            // sleeps when idle, wakes on the next tap
-            e.resetHandler = { [weak self] in Task { @MainActor in self?.engine = nil; self?.start() } }
-            e.stoppedHandler = { _ in }
+    /// Make sure the engine is running. Starts in the background, so it never holds up the app.
+    private func wake() {
+        guard supported, !running, !starting else { return }
+        if engine == nil {
+            guard let e = try? CHHapticEngine() else { return }
+            e.playsHapticsOnly = true            // haptics only: never touches the app's audio
+            e.isAutoShutdownEnabled = false      // we track stops ourselves (auto shutdown could leave it silently off)
+            e.stoppedHandler = { _ in Task { @MainActor in Haptics.shared.running = false } }
+            e.resetHandler = { Task { @MainActor in let h = Haptics.shared; h.running = false; h.starting = false; h.wake() } }
             engine = e
-            e.start { _ in }                          // starts in the background; never holds up the app
-        } catch { engine = nil }
+        }
+        starting = true
+        engine?.start { err in
+            Task { @MainActor in
+                let h = Haptics.shared
+                h.starting = false
+                h.running = (err == nil)
+                if err != nil { h.engine = nil }      // build a fresh one next time
+                let q = h.waiting; h.waiting = []
+                for (i, s) in q { h.tap(i, s) }
+            }
+        }
     }
 
     /// intensity and sharpness for each kind of moment (0...1)
@@ -39,20 +58,24 @@ final class Haptics {
 
     func play(_ kind: String) {
         let (i, s) = feel(kind)
-        guard supported else { return }
-        if engine == nil { start() }
-        guard let engine else { fallback.impactOccurred(intensity: CGFloat(i)); return }
+        guard supported else { fallback.impactOccurred(intensity: CGFloat(i)); return }
+        if running { tap(i, s) }
+        else { if waiting.count < 2 { waiting.append((i, s)) }; wake() }
+    }
+
+    private func tap(_ i: Float, _ s: Float) {
+        guard let engine, running else { fallback.impactOccurred(intensity: CGFloat(i)); return }
         let ev = CHHapticEvent(eventType: .hapticTransient, parameters: [
             CHHapticEventParameter(parameterID: .hapticIntensity, value: i),
             CHHapticEventParameter(parameterID: .hapticSharpness, value: s),
         ], relativeTime: 0)
-        guard let player = try? engine.makePlayer(with: CHHapticPattern(events: [ev], parameters: [])) else {
-            fallback.impactOccurred(intensity: CGFloat(i)); return
-        }
-        do { try player.start(atTime: CHHapticTimeImmediate) }
-        catch {
-            // the engine was resting: wake it in the background, then tap
-            engine.start { err in if err == nil { try? player.start(atTime: CHHapticTimeImmediate) } }
+        do {
+            let player = try engine.makePlayer(with: CHHapticPattern(events: [ev], parameters: []))
+            try player.start(atTime: CHHapticTimeImmediate)
+        } catch {
+            // something stopped it: tap the simple way now, and restart the engine for next time
+            fallback.impactOccurred(intensity: CGFloat(i))
+            running = false; wake()
         }
     }
 }
