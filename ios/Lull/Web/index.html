@@ -3326,7 +3326,7 @@ document.addEventListener("dblclick", e => e.preventDefault());
 function heal() {
   appEl.style.display = "none"; void appEl.offsetHeight; appEl.style.display = "";
   resize();
-  $("#ver").textContent = `Lull v72 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
+  $("#ver").textContent = `Lull v73 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
 }
 let wakeLock = null;
 async function keepAwake() { try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} }
@@ -3340,7 +3340,8 @@ const PW = (() => {
   const app = () => !!(NATIVE && ns);                            // in the iPhone app: buying goes through Apple
   const real = () => app() && !ns.debug;                         // an App Store build (no test tools)
   const state = () => store.get("premium", "none");             // sample/test state: none | trial | sub | life
-  const unlocked = () => (NATIVE && ns) ? (ns.premium || (ns.debug && state() !== "none")) : state() !== "none";
+  // the free web version has no paywall at all: everything is unlocked there
+  const unlocked = () => !NATIVE || (ns ? (ns.premium || (ns.debug && state() !== "none")) : state() !== "none");
   const trialOK = () => (NATIVE && ns) ? ns.trial !== false : !store.get("trialUsed", false);
   const price = k => (ns && ns.products && ns.products[k] && ns.products[k].price) || (k === "life" ? "$29.99" : "$14.99");
   let plan = "year";
