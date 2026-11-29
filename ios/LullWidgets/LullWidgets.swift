@@ -299,20 +299,21 @@ struct LavaBreath: View {
     let st: SessionActivityAttributes.ContentState
     var towardLeft = false
     var thickness: CGFloat = 1
-    var opposite = false          // breathe the other way (one finger reaches while another pulls back)
+    var opposite = false          // breathe the other way (one lobe reaches while another pulls back)
+    var color: Color? = nil
     var body: some View {
-        let hot = Color(hex: st.hot)
         ProgressView(timerInterval: st.cycleStart...st.cycleEnd, countsDown: opposite ? st.growing : !st.growing,
                      label: { EmptyView() }, currentValueLabel: { EmptyView() })
             .progressViewStyle(.linear)
-            .tint(hot)
+            .tint(color ?? Color(hex: st.hot))
             .scaleEffect(x: towardLeft ? -1 : 1, y: thickness, anchor: .center)
     }
 }
 
-/// One side of the compact island, filled with lava. A soft cluster of blobs hugs the island's rounded
-/// outer end, and two rounded fingers reach toward the camera and pull back (one in, one out), so the
-/// black around the camera seems to swell and shrink.
+/// Idea A, "Meniscus": one side of the compact island, filled with lava out to the island's rounded end.
+/// At the edge nearest the camera, the island's black pushes soft lobes into the lava and draws them back
+/// (one reaching while the other retreats), like a bubble moving through the lamp. The lobes are fills
+/// iOS animates by itself, so the motion is smooth.
 struct IslandSide: View {
     let st: SessionActivityAttributes.ContentState
     let cameraOnRight: Bool
@@ -320,26 +321,28 @@ struct IslandSide: View {
         let hot = Color(hex: st.hot), cool = Color(hex: st.cool)
         GeometryReader { g in
             let w = g.size.width, h = g.size.height
-            let fx: (CGFloat) -> CGFloat = { cameraOnRight ? $0 : w - $0 }      // mirror for the right side
-            let cluster = ZStack {
-                Circle().frame(width: h * 1.05, height: h * 1.05).position(x: fx(h * 0.5), y: h * 0.5)
-                Circle().frame(width: h * 0.78, height: h * 0.78).position(x: fx(h * 0.98), y: h * 0.4)
-                Circle().frame(width: h * 0.58, height: h * 0.58).position(x: fx(h * 1.3), y: h * 0.66)
-                Circle().frame(width: h * 0.4, height: h * 0.4).position(x: fx(h * 1.58), y: h * 0.36)
-            }
-            let lava = LinearGradient(colors: [cool, hot], startPoint: cameraOnRight ? .leading : .trailing, endPoint: cameraOnRight ? .trailing : .leading)
+            let inner: CGFloat = cameraOnRight ? w : 0                    // the edge that meets the black middle
+            let into: CGFloat = cameraOnRight ? -1 : 1                    // direction from that edge into the lava
             ZStack {
-                // a soft glow so the lava melts into the island's black
-                lava.mask(cluster).blur(radius: h * 0.22).opacity(0.75)
-                lava.mask(cluster)
-                    .overlay(RadialGradient(colors: [.white.opacity(0.35), .clear], center: .init(x: cameraOnRight ? 0.25 : 0.75, y: 0.25), startRadius: 0, endRadius: h * 0.7).mask(cluster))
-                // the fingers reaching toward the camera
-                LavaBreath(st: st, towardLeft: !cameraOnRight, thickness: h / 9)
-                    .frame(width: w * 0.62).position(x: fx(w * 0.62), y: h * 0.36)
-                LavaBreath(st: st, towardLeft: !cameraOnRight, thickness: h / 12, opposite: true)
-                    .frame(width: w * 0.56).position(x: fx(w * 0.6), y: h * 0.68)
+                // the lava, with a little top light so it reads as glossy wax rather than a flat colour
+                LinearGradient(colors: [cool, hot], startPoint: cameraOnRight ? .leading : .trailing, endPoint: cameraOnRight ? .trailing : .leading)
+                LinearGradient(colors: [.white.opacity(0.22), .clear, .black.opacity(0.18)], startPoint: .top, endPoint: .bottom)
+                // the black middle's soft, rounded edge (it bulges slightly into the lava, top and bottom)
+                ZStack {
+                    Circle().frame(width: h * 0.95, height: h * 0.95).position(x: inner, y: h * 0.5)
+                    Circle().frame(width: h * 0.55, height: h * 0.55).position(x: inner + into * h * 0.42, y: h * 0.18)
+                    Circle().frame(width: h * 0.45, height: h * 0.45).position(x: inner + into * h * 0.38, y: h * 0.86)
+                }
+                .foregroundStyle(.black)
+                .blur(radius: h * 0.06)
+                // two lobes of black that push out into the lava and pull back, out of step with each other
+                LavaBreath(st: st, towardLeft: cameraOnRight, thickness: h / 6.5, color: .black)
+                    .frame(width: w * 0.7).position(x: inner + into * w * 0.35, y: h * 0.4)
+                LavaBreath(st: st, towardLeft: cameraOnRight, thickness: h / 9, opposite: true, color: .black)
+                    .frame(width: w * 0.55).position(x: inner + into * w * 0.275, y: h * 0.72)
             }
             .frame(width: w, height: h)
+            .clipShape(RoundedRectangle(cornerRadius: h / 2))             // follows the island's rounded end
         }
     }
 }
