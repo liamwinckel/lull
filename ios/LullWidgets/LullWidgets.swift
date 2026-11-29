@@ -63,46 +63,79 @@ enum LavaMotion {
 struct Metaballs: Shape {
     struct Ball { var x: CGFloat; var y: CGFloat; var r: CGFloat }    // in points
     var balls: [Ball]
-    var cell: CGFloat = 2.5                                             // tracing grid, in points
+    var cell: CGFloat = 3                                               // tracing grid, in points
 
     func path(in rect: CGRect) -> Path {
-        let cols = max(2, Int(rect.width / cell)), rows = max(2, Int(rect.height / cell))
-        let dx = rect.width / CGFloat(cols), dy = rect.height / CGFloat(rows)
-        // the field at every grid point
-        var f = [CGFloat](repeating: 0, count: (cols + 1) * (rows + 1))
-        for j in 0...rows {
-            let y = rect.minY + CGFloat(j) * dy
-            for i in 0...cols {
-                let x = rect.minX + CGFloat(i) * dx
+        // the grid reaches a little past the edges, with an empty border, so every outline closes
+        let pad = cell * 2
+        let ox = rect.minX - pad, oy = rect.minY - pad
+        let cols = max(2, Int((rect.width + pad * 2) / cell)), rows = max(2, Int((rect.height + pad * 2) / cell))
+        let n = cols + 1
+        var f = [Float](repeating: 0, count: n * (rows + 1))
+        for j in 1..<rows {
+            let y = oy + CGFloat(j) * cell
+            for i in 1..<cols {
+                let x = ox + CGFloat(i) * cell
                 var v: CGFloat = 0
-                for b in balls { let ex = x - b.x, ey = y - b.y; v += b.r * b.r / max(ex * ex + ey * ey, 0.0001) }
-                f[j * (cols + 1) + i] = v
+                // a compact falloff: blobs only reach for each other when they're close (like real wax)
+                for b in balls { let ex = x - b.x, ey = y - b.y, q = (ex * ex + ey * ey) / (2.56 * b.r * b.r); if q < 1 { v += (1 - q) * (1 - q) } }
+                f[j * n + i] = Float(v)
             }
         }
-        // marching squares: each cell adds the part of itself that's inside, all in one path (no seams)
-        var p = Path()
+        let T: Float = 0.371                       // the outline: a lone blob's edge lands exactly on its radius
+        @inline(__always) func val(_ i: Int, _ j: Int) -> Float { f[j * n + i] }
+        // where the outline crosses each grid edge (keys: horizontal edges even, vertical odd)
+        func point(_ key: Int) -> CGPoint {
+            let e = key >> 1, i = e % n, j = e / n
+            if key & 1 == 0 {   // horizontal edge from (i,j) to (i+1,j)
+                let a = val(i, j), b = val(i + 1, j), t = CGFloat((T - a) / (b - a))
+                return CGPoint(x: ox + (CGFloat(i) + t) * cell, y: oy + CGFloat(j) * cell)
+            } else {            // vertical edge from (i,j) to (i,j+1)
+                let a = val(i, j), b = val(i, j + 1), t = CGFloat((T - a) / (b - a))
+                return CGPoint(x: ox + CGFloat(i) * cell, y: oy + (CGFloat(j) + t) * cell)
+            }
+        }
+        // marching squares: one or two outline segments per cell, joined by the edges they share
+        var link = [Int: [Int]]()
         for j in 0..<rows {
             for i in 0..<cols {
-                let x0 = rect.minX + CGFloat(i) * dx, y0 = rect.minY + CGFloat(j) * dy
-                let c: [(CGPoint, CGFloat)] = [
-                    (CGPoint(x: x0, y: y0), f[j * (cols + 1) + i]),
-                    (CGPoint(x: x0 + dx, y: y0), f[j * (cols + 1) + i + 1]),
-                    (CGPoint(x: x0 + dx, y: y0 + dy), f[(j + 1) * (cols + 1) + i + 1]),
-                    (CGPoint(x: x0, y: y0 + dy), f[(j + 1) * (cols + 1) + i]),
-                ]
-                let inside = c.map { $0.1 >= 1 }
-                if !inside.contains(true) { continue }
-                var pts: [CGPoint] = []
-                for k in 0..<4 {
-                    let (pa, va) = c[k], (pb, vb) = c[(k + 1) % 4]
-                    if inside[k] { pts.append(pa) }
-                    if inside[k] != inside[(k + 1) % 4] {
-                        let t = (1 - va) / (vb - va)
-                        pts.append(CGPoint(x: pa.x + (pb.x - pa.x) * t, y: pa.y + (pb.y - pa.y) * t))
-                    }
+                let tl = val(i, j) >= T, tr = val(i + 1, j) >= T, br = val(i + 1, j + 1) >= T, bl = val(i, j + 1) >= T
+                let c = (tl ? 1 : 0) | (tr ? 2 : 0) | (br ? 4 : 0) | (bl ? 8 : 0)
+                if c == 0 || c == 15 { continue }
+                let top = (j * n + i) << 1, bottom = ((j + 1) * n + i) << 1, left = ((j * n + i) << 1) | 1, right = ((j * n + i + 1) << 1) | 1
+                var segs: [(Int, Int)] = []
+                switch c {
+                case 1, 14: segs = [(left, top)]
+                case 2, 13: segs = [(top, right)]
+                case 4, 11: segs = [(right, bottom)]
+                case 8, 7: segs = [(bottom, left)]
+                case 3, 12: segs = [(left, right)]
+                case 6, 9: segs = [(top, bottom)]
+                case 5, 10:
+                    // a saddle: decide from the middle of the cell whether the two insides join
+                    let mid = (val(i, j) + val(i + 1, j) + val(i + 1, j + 1) + val(i, j + 1)) / 4 >= T
+                    segs = (c == 5) == mid ? [(top, right), (bottom, left)] : [(left, top), (right, bottom)]
+                default: break
                 }
-                if pts.count >= 3 { p.addLines(pts); p.closeSubpath() }
+                for (a, b) in segs { link[a, default: []].append(b); link[b, default: []].append(a) }
             }
+        }
+        // walk each loop, then draw it with smooth curves through the midpoints (no corners, no facets)
+        var p = Path(), used = Set<Int>()
+        for start in link.keys where !used.contains(start) {
+            var loop: [CGPoint] = [], prev = -1, cur = start
+            repeat {
+                used.insert(cur); loop.append(point(cur))
+                let nb = link[cur] ?? []
+                let next = nb.first(where: { $0 != prev }) ?? -1
+                prev = cur; cur = next
+            } while cur != -1 && cur != start && !used.contains(cur)
+            guard loop.count >= 3 else { continue }
+            let m = loop.count
+            let mid = { (k: Int) -> CGPoint in let a = loop[k % m], b = loop[(k + 1) % m]; return CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2) }
+            p.move(to: mid(0))
+            for k in 1...m { p.addQuadCurve(to: mid(k), control: loop[k % m]) }
+            p.closeSubpath()
         }
         return p
     }
@@ -133,7 +166,7 @@ struct LavaField: View {
             ZStack {
                 LinearGradient(colors: [Color(hex: p.liqTop), Color(hex: p.liqBot)], startPoint: .top, endPoint: .bottom)
                 if glow {
-                    shape.fill(hot).blur(radius: u * 0.12).opacity(0.45)
+                    shape.fill(hot, style: FillStyle(eoFill: true)).blur(radius: u * 0.12).opacity(0.45)
                 }
                 ZStack {
                     LinearGradient(colors: [cool, hot], startPoint: .top, endPoint: .bottom)
@@ -147,7 +180,7 @@ struct LavaField: View {
                             .position(x: bl[i].x * w - d * 0.13, y: bl[i].y * h - d * 0.19)
                     }
                 }
-                .clipShape(shape)
+                .clipShape(shape, style: FillStyle(eoFill: true, antialiased: true))
                 // a fine rim of light around the edge of the wax
                 shape.stroke(cool.opacity(0.35), lineWidth: 0.6)
             }
@@ -386,9 +419,15 @@ struct IslandSide: View {
                 LinearGradient(colors: [cool, hot], startPoint: cameraOnRight ? .leading : .trailing, endPoint: cameraOnRight ? .trailing : .leading)
                 LinearGradient(colors: [.white.opacity(0.28), .clear, .black.opacity(0.2)], startPoint: .top, endPoint: .bottom)
                 Metaballs(balls: Self.lobes(w: w, h: h, cameraOnRight: cameraOnRight, k: k, v: v), cell: 1)
-                    .fill(.black)
+                    .fill(.black, style: FillStyle(eoFill: true))
                     .id(st.cycleStart)
                     .transition(.opacity)
+                // the breath: a soft swell of black that reaches into the lava and draws back. iOS animates
+                // this one itself, so it keeps moving smoothly between the app's (occasional) updates
+                LavaBreath(st: st, towardLeft: cameraOnRight, thickness: h / 4.5, color: .black)
+                    .frame(width: w * 0.6)
+                    .position(x: (cameraOnRight ? w : 0) + (cameraOnRight ? -1 : 1) * w * 0.3, y: h * 0.5)
+                    .blur(radius: h * 0.14)
             }
             .animation(.easeInOut(duration: 1.8), value: st.cycleStart)
         }

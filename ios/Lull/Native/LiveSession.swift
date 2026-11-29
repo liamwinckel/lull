@@ -12,7 +12,7 @@ final class LiveSession {
     private var ticker: Task<Void, Never>?
     private var session: (name: String, end: Date)?
     private var inBackground = false
-    private static let cycle: TimeInterval = 4.5         // one stretch or shrink of the lava, in seconds
+    private static let cycle: TimeInterval = 6     // fewer updates: iOS throttles a Live Activity that updates too often         // one stretch or shrink of the lava, in seconds
     private var cycleStart = Date(), growing = true
     var playing = false { didSet { if playing != oldValue { refresh() } } }
     var palette = LullShared.palette { didSet { if palette != oldValue { push() } } }
