@@ -198,12 +198,17 @@ struct LavaField: View {
             }
             ZStack {
                 if liquid { LinearGradient(colors: [Color(hex: p.liqTop), Color(hex: p.liqBot)], startPoint: .top, endPoint: .bottom) }
-                // the lava lights the liquid around it: a soft glow under every blob that glides with it,
-                // so the light shifts as the wax moves (brighter where blobs gather)
-                ForEach(0..<bl.count, id: \.self) { i in
-                    let d = balls[i].r * 2
-                    Circle().fill(RadialGradient(colors: [hot.opacity(glow ? 0.42 : 0.3), hot.opacity(0)], center: .center, startRadius: d * 0.2, endRadius: d * 1.35))
-                        .frame(width: d * 2.7, height: d * 2.7).position(x: balls[i].x, y: balls[i].y)
+                // the liquid itself drifts like in the app: the bulb's warm light at the bottom sways and breathes,
+                // and a faint wash of colour wanders slowly through the liquid (the blobs themselves don't glow)
+                if liquid {
+                    let sway = sin(t * 2 * .pi / 34), drift = sin(t * 2 * .pi / 57 + 1.3), lift = cos(t * 2 * .pi / 41)
+                    Ellipse().fill(RadialGradient(colors: [hot.opacity(0.34), hot.opacity(0.1), hot.opacity(0)], center: .center, startRadius: 0, endRadius: w * 0.62))
+                        .frame(width: w * 1.5, height: h * 0.9)
+                        .position(x: w * (0.5 + 0.22 * sway), y: h * (1.02 - 0.06 * lift))
+                        .opacity(0.8 + 0.2 * lift)
+                    Ellipse().fill(RadialGradient(colors: [cool.opacity(0.2), cool.opacity(0)], center: .center, startRadius: 0, endRadius: w * 0.5))
+                        .frame(width: w * 1.2, height: h * 0.8)
+                        .position(x: w * (0.5 - 0.3 * drift), y: h * (0.42 + 0.14 * sway))
                 }
                 ZStack {
                     LinearGradient(colors: [cool, hot], startPoint: .top, endPoint: .bottom)
@@ -276,7 +281,7 @@ struct MiniLamp: View {
             let lift = LavaMotion.blobs(at: t, count: 5).map(\.y).reduce(0, +) / 5
             ZStack {
                 // the lamp's light on whatever is behind it
-                Ellipse().fill(RadialGradient(colors: [hot.opacity(0.55), hot.opacity(0)], center: .center, startRadius: 0, endRadius: lw))
+                Ellipse().fill(RadialGradient(colors: [hot.opacity(0.3), hot.opacity(0)], center: .center, startRadius: 0, endRadius: lw))
                     .frame(width: lw * 2.2, height: h * 0.9).offset(y: h * (lift - 0.5) * 0.5)
                     .animation(.linear(duration: LavaProvider.step), value: t)
                 VStack(spacing: 0) {
@@ -366,7 +371,16 @@ struct LampWidget: Widget {
         AppIntentConfiguration(kind: "LullLamp", intent: LampWidgetIntent.self, provider: LavaProvider()) { entry in
             LampWidgetView(entry: entry)
                 .containerBackground(for: .widget) {
-                    LinearGradient(colors: [Color(hex: entry.palette.liqTop), .black], startPoint: .top, endPoint: .bottom)
+                    if entry.style == .lamp {
+                        // behind the lamp: the lava itself, blurred and dimmed, shifting as it moves (as in the app)
+                        ZStack {
+                            Color.black
+                            LavaField(p: entry.palette, t: entry.date.timeIntervalSince1970, count: 7, scale: 1.0, topPool: false)
+                                .scaleEffect(1.18).blur(radius: 16).brightness(-0.12).saturation(1.2).opacity(0.75)
+                        }
+                    } else {
+                        LinearGradient(colors: [Color(hex: entry.palette.liqTop), .black], startPoint: .top, endPoint: .bottom)
+                    }
                 }
                 .widgetURL(URL(string: "lull://open"))
         }
