@@ -370,6 +370,10 @@
     background:linear-gradient(90deg,var(--cool),var(--hot));box-shadow:0 8px 30px color-mix(in srgb,var(--hot) 40%,transparent)}
   #pw .alt{width:100%;border:none;background:none;color:#fff;opacity:.75;font-size:14px;padding:12px 0 4px}
   #pw .fine{text-align:center;font-size:11px;opacity:.45;line-height:1.6;margin-top:8px}
+  #pw .pwcode{display:none;gap:8px;margin-top:10px}
+  #pw .pwcode.show{display:flex}
+  #pw .pwcode input{flex:1;min-width:0;border:none;border-radius:16px;padding:12px 14px;font:inherit;font-size:16px;letter-spacing:.12em;text-transform:uppercase;color:#fff;background:rgba(255,255,255,.1);outline:none;-webkit-user-select:text;user-select:text}
+  #pw .pwcode button{border:none;border-radius:16px;padding:0 18px;font:inherit;font-weight:600;color:#140808;background:var(--hot)}
   #pw .fine button{border:none;background:none;color:inherit;font:inherit;text-decoration:underline;padding:0 4px}
   /* locked cards: everything shows, a tap opens the paywall */
   .card.locked .pwlock{display:flex}
@@ -572,7 +576,8 @@
   </div>
   <button class="cta" id="pwCta">Start free trial</button>
   <button class="alt" id="pwAlt">Not now</button>
-  <div class="fine">Sample paywall for testing: nothing is charged.<br><button id="pwRestore">Restore</button>·<button id="pwReset">Reset demo</button></div>
+  <div class="fine">Sample paywall for testing: nothing is charged.<br><button id="pwRestore">Restore</button>·<button id="pwCodeBtn">Have a code?</button>·<button id="pwReset">Reset demo</button></div>
+  <form class="pwcode" id="pwCode"><input id="pwCodeIn" placeholder="Enter code" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Code"><button type="submit">Apply</button></form>
 </div></div>
 <div id="nogl">This device can’t run the lava renderer (WebGL is unavailable).</div>
 
@@ -3371,6 +3376,14 @@ const PW = (() => {
     store.set("pwSeen", true);
     if (plan === "year" && why !== "welcome" && !store.get("trialUsed", false)) grant("trial", "Free trial started · sample, nothing charged");
     else hide();
+  });
+  // a code for friends and family (sample build; the App Store build will use Apple's offer codes)
+  $("#pwCodeBtn").addEventListener("click", () => { $("#pwCode").classList.toggle("show"); if ($("#pwCode").classList.contains("show")) $("#pwCodeIn").focus(); });
+  $("#pwCode").addEventListener("submit", e => {
+    e.preventDefault();
+    const c = $("#pwCodeIn").value.trim().toUpperCase();
+    if (c === "LAVA100") { store.set("pwSeen", true); $("#pwCodeIn").value = ""; $("#pwCode").classList.remove("show"); grant("life", "Code accepted · Premium unlocked for good"); }
+    else { $("#pwCodeIn").value = ""; showToast("That code didn't work"); }
   });
   $("#pwX").addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); store.set("pwSeen", true); hide(); });
   ["pointerdown", "pointermove", "pointerup", "touchstart", "touchmove", "touchend"].forEach(t => el.addEventListener(t, e => e.stopPropagation()));
