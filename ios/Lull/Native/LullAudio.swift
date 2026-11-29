@@ -132,7 +132,7 @@ final class LullAudio {
                     guard let self else { return }
                     self.starting = false
                     self.running = ok
-                    if ok { self.startTimer() }
+                    if ok { self.startTimer(); Haptics.shared.refresh() }   // starting audio can stop the haptic engine
                 }
             }
         }

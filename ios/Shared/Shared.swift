@@ -1,5 +1,8 @@
 import Foundation
 import SwiftUI
+#if canImport(AppIntents)
+import AppIntents
+#endif
 #if canImport(ActivityKit)
 import ActivityKit
 #endif
@@ -36,13 +39,34 @@ extension Color {
 }
 
 #if canImport(ActivityKit)
-/// The Live Activity shown on the Lock Screen and in the Dynamic Island during a session.
+/// The Live Activity: lava in the Dynamic Island and on the Lock Screen while Lull plays,
+/// with the session timer when a session is running.
 struct SessionActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
-        var endDate: Date
+        var endDate: Date?          // set during a session (shows a countdown)
         var hot: String
         var cool: String
+        var liq: String = "#3a0a12"
+        var t: Double = 0           // lava clock: blob positions are worked out from this
+        var title: String = "Lull"
+        var playing: Bool = true
     }
     var sessionName: String
+}
+#endif
+
+#if canImport(AppIntents)
+/// Play / pause from the Lock Screen or the expanded Dynamic Island.
+struct ToggleSoundIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "Play or pause Lull"
+    static var isDiscoverable = false
+    func perform() async throws -> some IntentResult {
+        await MainActor.run { LullShared.toggleSound?() }
+        return .result()
+    }
+}
+extension LullShared {
+    /// Set by the app at launch (intents from the Live Activity run inside the app).
+    @MainActor static var toggleSound: (() -> Void)?
 }
 #endif

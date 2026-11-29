@@ -570,7 +570,7 @@ function applyTheme(id, instant) {
 /* ---------- native app bridge (only active inside the Lull iOS app) ---------- */
 const NATIVE = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.lull);
 const nat = (type, data) => { if (NATIVE) try { window.webkit.messageHandlers.lull.postMessage({ type, ...(data || {}) }); } catch (e) {} };
-let hapT = 0;
+let hapT = 0, lastTouchT = 0;
 let hapticsOn = store.get("haptics", true);
 const haptic = (k, gap) => { if (!NATIVE || !hapticsOn) return; const n = performance.now(); if (n - hapT < (gap || 90)) return; hapT = n; nat("haptic", { k }); };
 if (NATIVE) document.documentElement.classList.add("native");
@@ -914,7 +914,7 @@ function frameSVG(F, geo, opt = {}) {
   const hot = opt.hot || "#ffc24a", neon = F.mat === "neon";
   // the live lamp's neon takes its colour from CSS (it follows the lava as it changes) and glows via CSS, which iOS draws reliably
   const nc = opt.live ? "currentColor" : hot, nf = opt.live ? "" : `filter="url(#${id}gl)"`;
-  const bT = hb * 1.03, bB = hwMax * ({ pedestal: 0.9, block: 1.0, tripod: 1.25, orb: 0.8, stack: 1.1, saucer: 1.55 }[F.baseShape] || 1.34);
+  const bT = hb * 1.03, bB = hwMax * ({ pedestal: 0.9, block: 1.0, tripod: 1.25, orb: 0.8, stack: 1.1, saucer: 1.55, deco: 1.2, tulip: 1.3, column: 0.95, wave: 1.4, feet: 1.15 }[F.baseShape] || 1.34);
   const acc = F.capMat && F.capMat !== F.mat && !neon && F.capMat !== "neon";
   const ctT = ht * 0.42, ctB = ht * 1.05;
   const fill = neon ? "none" : `url(#${id}mt)`, stroke = neon ? `stroke="${nc}" stroke-width="${Math.max(1.4, L * 0.0045)}" ${nf}` : "";
@@ -922,6 +922,13 @@ function frameSVG(F, geo, opt = {}) {
   const capFill = neon ? "none" : acc ? `url(#${id}am)` : `url(#${id}mt)`;
   const stops = stopsFor(F.mat, opt.live ? null : hot);
   const rs = RIMS[F.mat] || RIMS.chrome;
+  // surface detail: a polished streak on shiny finishes, brushed lines on metals, grain on wood (skipped on
+  // tiny thumbnails and on animated finishes, which redraw every frame)
+  const glossy = !["ceramic", "pearl", "mint", "walnut", "black"].includes(F.mat);
+  const tex = opt.thumb || ANIM[F.mat] || neon ? "" : F.mat === "walnut" ? "grain" : ["chrome", "brass", "copper", "gunmetal", "gold", "black", "rose"].includes(F.mat) ? "brushed" : "";
+  const edge = Math.max(0.6, L * 0.0016);
+  const finish = (part, sh) => neon ? "" : `${part} fill="url(#${id}sh)"/>${part} fill="url(#${id}sp)"/>${tex ? `${part} fill="#fff" filter="url(#${id}tx)"/>` : ""}${part} fill="none" stroke="#000" stroke-opacity=".4" stroke-width="${edge}"/>`;
+  const bevel = (x, y, w, h) => neon ? "" : `<rect x="${x}" y="${y}" width="${w}" height="${Math.max(0.5, h * 0.3)}" rx="${h / 4}" fill="#fff" opacity=".3"/>`;
   let base = "", cap = "";
   const bh = bottom - gB;
   if (F.baseShape === "flare") {
@@ -951,6 +958,39 @@ function frameSVG(F, geo, opt = {}) {
   } else if (F.baseShape === "saucer") {
     const sy = bottom - bh * 0.32;
     base = `<path d="M${cx - bT},${gB} L${cx + bT},${gB} Q${cx + bT * 0.7},${sy - bh * 0.15} ${cx + bB},${sy} Q${cx + bB * 0.8},${bottom} ${cx},${bottom} Q${cx - bB * 0.8},${bottom} ${cx - bB},${sy} Q${cx - bT * 0.7},${sy - bh * 0.15} ${cx - bT},${gB} Z"`;
+  } else if (F.baseShape === "deco") {
+    // art deco: three steps, each with fluted grooves
+    const ys = [gB, gB + bh * 0.3, gB + bh * 0.62, bottom], ws = [bT * 1.05, (bT * 1.05 + bB) / 2, bB];
+    let d = "";
+    for (let k = 0; k < 3; k++) {
+      const y0 = ys[k], y1 = ys[k + 1], w = ws[k], gw = Math.max(0.6, w * 0.035), gh = (y1 - y0) * 0.56, gy = y0 + (y1 - y0) * 0.22;
+      d += `M${cx - w},${y0} L${cx + w},${y0} L${cx + w},${y1} L${cx - w},${y1} Z `;
+      for (const f of [-0.6, -0.2, 0.2, 0.6]) d += `M${cx + w * f - gw},${gy} L${cx + w * f + gw},${gy} L${cx + w * f + gw},${gy + gh} L${cx + w * f - gw},${gy + gh} Z `;
+    }
+    base = `<path fill-rule="evenodd" d="${d}"`;
+  } else if (F.baseShape === "tulip") {
+    // three petals opening downward
+    base = `<path d="M${cx - bT},${gB} C${cx - bT * 1.1},${gB + bh * 0.5} ${cx - bB * 1.1},${bottom - bh * 0.25} ${cx - bB},${bottom} L${cx - bB * 0.25},${bottom - bh * 0.12} Q${cx - bT * 0.45},${gB + bh * 0.45} ${cx - bT * 0.2},${gB} Z
+      M${cx + bT},${gB} C${cx + bT * 1.1},${gB + bh * 0.5} ${cx + bB * 1.1},${bottom - bh * 0.25} ${cx + bB},${bottom} L${cx + bB * 0.25},${bottom - bh * 0.12} Q${cx + bT * 0.45},${gB + bh * 0.45} ${cx + bT * 0.2},${gB} Z
+      M${cx - bT * 0.62},${gB} Q${cx - bB * 0.62},${bottom - bh * 0.3} ${cx},${bottom} Q${cx + bB * 0.62},${bottom - bh * 0.3} ${cx + bT * 0.62},${gB} Z"`;
+  } else if (F.baseShape === "column") {
+    // a little classical column: capital, fluted shaft, plinth
+    const yc = gB + bh * 0.16, yp = bottom - bh * 0.16, wc = bT * 1.2, ws = bT * 0.82, gw = Math.max(0.6, ws * 0.05);
+    let d = `M${cx - wc},${gB} L${cx + wc},${gB} Q${cx + wc},${yc} ${cx + ws},${yc} L${cx + ws},${yp} L${cx + bB},${yp} L${cx + bB},${bottom} L${cx - bB},${bottom} L${cx - bB},${yp} L${cx - ws},${yp} L${cx - ws},${yc} Q${cx - wc},${yc} ${cx - wc},${gB} Z `;
+    for (const f of [-0.55, 0, 0.55]) d += `M${cx + ws * f - gw},${yc + bh * 0.05} L${cx + ws * f + gw},${yc + bh * 0.05} L${cx + ws * f + gw},${yp - bh * 0.05} L${cx + ws * f - gw},${yp - bh * 0.05} Z `;
+    base = `<path fill-rule="evenodd" d="${d}"`;
+  } else if (F.baseShape === "wave") {
+    // a skirt with a scalloped hem
+    const n = 5, yh = bottom - bh * 0.16;
+    let d = `M${cx - bT},${gB} L${cx + bT},${gB} Q${cx + bT * 1.05},${gB + bh * 0.5} ${cx + bB},${yh}`;
+    for (let i = 0; i < n; i++) { const x0 = cx + bB - (2 * bB) * i / n, x1 = cx + bB - (2 * bB) * (i + 1) / n; d += ` Q${(x0 + x1) / 2},${bottom + bh * 0.1} ${x1},${yh}`; }
+    base = `<path d="${d} Q${cx - bT * 1.05},${gB + bh * 0.5} ${cx - bT},${gB} Z"`;
+  } else if (F.baseShape === "feet") {
+    // a round little body on three ball feet
+    const r = bh * 0.17, yb = bottom - r * 1.2, w = bB * 0.95;
+    let d = `M${cx - bT},${gB} L${cx + bT},${gB} C${cx + w * 1.05},${gB + bh * 0.15} ${cx + w * 1.05},${yb} ${cx + w * 0.7},${yb} L${cx - w * 0.7},${yb} C${cx - w * 1.05},${yb} ${cx - w * 1.05},${gB + bh * 0.15} ${cx - bT},${gB} Z `;
+    for (const f of [-0.68, 0, 0.68]) { const fx = cx + w * f, fy = bottom - r; d += `M${fx - r},${fy} A${r},${r} 0 1 1 ${fx + r},${fy} A${r},${r} 0 1 1 ${fx - r},${fy} Z `; }   // same winding as the body, so they join solid
+    base = `<path d="${d}"`;
   } else {
     base = `<rect x="${cx - bB}" y="${gB + bh * 0.08}" width="${bB * 2}" height="${bh * 0.92}" rx="${L * 0.02}"`;
   }
@@ -977,6 +1017,43 @@ function frameSVG(F, geo, opt = {}) {
     cap = `<path d="M${cx - w},${gT} Q${cx - w},${y1} ${cx},${y1} Q${cx + w},${y1} ${cx + w},${gT} Z
       M${cx - rw},${y1 + 1} L${cx - rw},${top + r * 1.6} L${cx + rw},${top + r * 1.6} L${cx + rw},${y1 + 1} Z
       M${cx - r},${top + r} A${r},${r} 0 1 1 ${cx + r},${top + r} A${r},${r} 0 1 1 ${cx - r},${top + r} Z"`;
+  } else if (F.capShape === "pagoda") {
+    // three upturned roofs and a little finial
+    const ch = gT - top; let d = "";
+    for (let k = 0; k < 3; k++) {
+      const y0 = gT - ch * 0.26 * k, y1 = y0 - ch * 0.24, w = Math.max(ht, hwMax * 0.3) * (1.45 - k * 0.32);
+      d += `M${cx - w * 0.5},${y0} L${cx - w * 1.15},${y0 - ch * 0.06} Q${cx - w * 0.7},${y0 - ch * 0.07} ${cx - w * 0.45},${y1} L${cx + w * 0.45},${y1} Q${cx + w * 0.7},${y0 - ch * 0.07} ${cx + w * 1.15},${y0 - ch * 0.06} L${cx + w * 0.5},${y0} Z `;
+    }
+    const r = Math.max(1, ch * 0.06), yf = gT - ch * 0.78;
+    d += `M${cx - r * 0.35},${yf} L${cx + r * 0.35},${yf} L${cx + r * 0.35},${top + r * 2} L${cx - r * 0.35},${top + r * 2} Z M${cx - r},${top + r} A${r},${r} 0 1 0 ${cx + r},${top + r} A${r},${r} 0 1 0 ${cx - r},${top + r} Z`;
+    cap = `<path d="${d}"`;
+  } else if (F.capShape === "onion") {
+    // an onion dome with a pointed tip
+    const ch = gT - top, n = ht * 0.85, w = Math.max(ht, hwMax * 0.34);
+    cap = `<path d="M${cx - n},${gT} C${cx - w * 1.5},${gT - ch * 0.3} ${cx - w * 0.35},${top + ch * 0.3} ${cx},${top} C${cx + w * 0.35},${top + ch * 0.3} ${cx + w * 1.5},${gT - ch * 0.3} ${cx + n},${gT} Z"`;
+  } else if (F.capShape === "flame") {
+    // a flame flickering up out of the lamp
+    const ch = gT - top, n = ht * 0.9, w = Math.max(ht, hwMax * 0.32);
+    cap = `<path d="M${cx - n},${gT} C${cx - w * 1.3},${gT - ch * 0.35} ${cx - w * 0.15},${gT - ch * 0.55} ${cx - w * 0.4},${top + ch * 0.22} C${cx - w * 0.1},${top + ch * 0.34} ${cx + w * 0.05},${top + ch * 0.16} ${cx + w * 0.08},${top} C${cx + w * 0.65},${top + ch * 0.3} ${cx + w * 1.3},${gT - ch * 0.42} ${cx + n},${gT} Z"`;
+  } else if (F.capShape === "saturn") {
+    // a little planet with a tilted ring
+    const ch = gT - top, r = Math.min(Math.max(ht, hwMax * 0.3) * 0.55, ch * 0.33), cy = top + ch * 0.42, nw = Math.max(ht * 0.35, r * 0.4);
+    const rx = r * 2, ry = r * 0.42, ix = rx * 0.76, iy = ry * 0.5;
+    // the ring runs one way and its hole the other, so the planet stays solid where they overlap
+    cap = `<path d="M${cx - nw},${gT} L${cx - nw},${cy + r * 0.8} A${r},${r} 0 1 1 ${cx + nw},${cy + r * 0.8} L${cx + nw},${gT} Z
+      M${cx - rx},${cy} A${rx},${ry} 0 1 0 ${cx + rx},${cy} A${rx},${ry} 0 1 0 ${cx - rx},${cy} Z M${cx - ix},${cy} A${ix},${iy} 0 1 1 ${cx + ix},${cy} A${ix},${iy} 0 1 1 ${cx - ix},${cy} Z"`;
+  } else if (F.capShape === "mushroom") {
+    // a toadstool: a stalk and a spotted cap
+    const ch = gT - top, w = Math.max(ht * 1.5, hwMax * 0.62), y1 = top + ch * 0.62, st = ht * 0.45;
+    let d = `M${cx - st},${gT} L${cx - st},${y1 - 1} L${cx + st},${y1 - 1} L${cx + st},${gT} Z M${cx - w},${y1} Q${cx - w},${top} ${cx},${top} Q${cx + w},${top} ${cx + w},${y1} Q${cx},${y1 - ch * 0.14} ${cx - w},${y1} Z `;
+    for (const [fx, fy, fr] of [[-0.45, 0.5, 0.13], [0.15, 0.28, 0.11], [0.5, 0.55, 0.09]]) { const sx = cx + w * fx, sy = top + ch * fy, sr = w * fr; d += `M${sx - sr},${sy} A${sr},${sr} 0 1 0 ${sx + sr},${sy} A${sr},${sr} 0 1 0 ${sx - sr},${sy} Z `; }
+    cap = `<path fill-rule="evenodd" d="${d}"`;
+  } else if (F.capShape === "star") {
+    // a star on a short post
+    const ch = gT - top, R0 = Math.min(ch * 0.36, hwMax * 0.5), cy = top + R0, pw = Math.max(0.8, ht * 0.18);
+    let d = `M${cx - ht},${gT} Q${cx - ht},${gT - ch * 0.22} ${cx - pw},${gT - ch * 0.26} L${cx - pw},${cy} L${cx + pw},${cy} L${cx + pw},${gT - ch * 0.26} Q${cx + ht},${gT - ch * 0.22} ${cx + ht},${gT} Z M`;
+    for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? R0 * 0.45 : R0; d += `${(cx + rr * Math.cos(a)).toFixed(1)},${(cy + rr * Math.sin(a)).toFixed(1)} ${i < 9 ? "L" : "Z"}`; }
+    cap = `<path d="${d}"`;
   } else {
     cap = `<path d="M${cx - ht * 1.02},${gT} Q${cx - ht * 1.02},${top} ${cx},${top} Q${cx + ht * 1.02},${top} ${cx + ht * 1.02},${gT} Z"`;
   }
@@ -994,18 +1071,23 @@ function frameSVG(F, geo, opt = {}) {
     <linearGradient id="${id}gb" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${hot}" stop-opacity=".5"/><stop offset=".55" stop-color="${hot}" stop-opacity="0"/></linearGradient>
     <linearGradient id="${id}gc" x1="0" x2="0" y1="1" y2="0"><stop offset="0" stop-color="${hot}" stop-opacity=".35"/><stop offset=".6" stop-color="${hot}" stop-opacity="0"/></linearGradient>
     <radialGradient id="${id}pl"><stop offset="0" stop-color="${hot}" stop-opacity=".16"/><stop offset="1" stop-color="${hot}" stop-opacity="0"/></radialGradient>
+    <linearGradient id="${id}sh" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".2"/><stop offset=".09" stop-color="#fff" stop-opacity="0"/><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".34"/></linearGradient>
+    <linearGradient id="${id}sp" x1="0" x2="1" y1="0" y2="0"><stop offset=".18" stop-color="#fff" stop-opacity="0"/><stop offset=".26" stop-color="#fff" stop-opacity="${glossy ? .55 : .28}"/><stop offset=".3" stop-color="#fff" stop-opacity="${glossy ? .12 : .06}"/><stop offset=".38" stop-color="#fff" stop-opacity="0"/><stop offset=".8" stop-color="${hot}" stop-opacity="0"/><stop offset=".92" stop-color="${hot}" stop-opacity=".24"/><stop offset="1" stop-color="${hot}" stop-opacity=".05"/></linearGradient>
+    ${tex ? `<filter id="${id}tx" x="0" y="0" width="1" height="1"><feTurbulence type="fractalNoise" baseFrequency="${tex === "grain" ? "0.006 0.16" : "0.01 0.5"}" numOctaves="2" seed="7"/><feColorMatrix type="matrix" values="0 0 0 0 ${tex === "grain" ? 0 : 1}  0 0 0 0 ${tex === "grain" ? 0 : 1}  0 0 0 0 ${tex === "grain" ? 0 : 1}  0 0 0 ${tex === "grain" ? 1.1 : 0.55} ${tex === "grain" ? -0.48 : -0.27}"/><feComposite in2="SourceAlpha" operator="in"/></filter>` : ""}
     <filter id="${id}gl" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="${Math.max(1, L * 0.006)}" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
     ${opt.thumb ? `<linearGradient id="${id}lq" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${opt.liqTop}"/><stop offset="1" stop-color="${opt.liqBot}"/></linearGradient>` : ""}
   </defs>
   ${opt.thumb ? `<path d="${glassPath()}" fill="url(#${id}lq)"/><circle cx="${cx - hwMax * 0.15}" cy="${gT + (gB - gT) * 0.62}" r="${hwMax * 0.42}" fill="${hot}" opacity=".9"/><circle cx="${cx + hwMax * 0.22}" cy="${gT + (gB - gT) * 0.3}" r="${hwMax * 0.25}" fill="${hot}" opacity=".8"/>` : `<ellipse cx="${cx}" cy="${bottom}" rx="${bB * 2.4}" ry="${L * 0.05}" fill="url(#${id}pl)"/>`}
   ${neon ? `<path d="${glassPath()}" fill="none" stroke="${nc}" stroke-opacity=".7" stroke-width="${Math.max(1.1, L * 0.0035)}" ${nf}/>` : ""}
   ${base} fill="${fill}" ${stroke}/>
+  ${finish(base)}
   ${neon ? "" : `${base} fill="url(#${id}gb)"/>`}
-  ${["block", "tripod", "orb", "saucer", "stack"].includes(F.baseShape) || neon ? "" : `<rect x="${cx - bB * 1.02}" y="${bottom - rim}" width="${bB * 2.04}" height="${rim}" rx="${rim / 2}" fill="${rimFill}"/>`}
-  <rect x="${cx - hb * 1.1}" y="${gB - 1}" width="${hb * 2.2}" height="${rim * 1.1}" rx="${rim / 2}" fill="${rimFill}" ${neon ? stroke : ""}/>
+  ${["block", "tripod", "orb", "saucer", "stack", "deco", "column", "wave", "feet", "tulip"].includes(F.baseShape) || neon ? "" : `<rect x="${cx - bB * 1.02}" y="${bottom - rim}" width="${bB * 2.04}" height="${rim}" rx="${rim / 2}" fill="${rimFill}"/>${bevel(cx - bB * 1.02, bottom - rim, bB * 2.04, rim)}`}
+  <rect x="${cx - hb * 1.1}" y="${gB - 1}" width="${hb * 2.2}" height="${rim * 1.1}" rx="${rim / 2}" fill="${rimFill}" ${neon ? stroke : ""}/>${bevel(cx - hb * 1.1, gB - 1, hb * 2.2, rim * 1.1)}
   ${cap} fill="${capFill}" ${stroke}/>
+  ${finish(cap)}
   ${neon ? "" : `${cap} fill="url(#${id}gc)"/>`}
-  <rect x="${cx - ht * 1.12}" y="${gT - rim * 0.9}" width="${ht * 2.24}" height="${rim}" rx="${rim / 2}" fill="${rimFill}" ${neon ? stroke : ""}/>`;
+  <rect x="${cx - ht * 1.12}" y="${gT - rim * 0.9}" width="${ht * 2.24}" height="${rim}" rx="${rim / 2}" fill="${rimFill}" ${neon ? stroke : ""}/>${bevel(cx - ht * 1.12, gT - rim * 0.9, ht * 2.24, rim)}`;
 }
 // neon: one bright colour that sums up the lava (mostly the wax, a touch of the liquid), refreshed as it changes
 let neonKey = "", neonTick = 0, neonCol = null;
@@ -1039,12 +1121,14 @@ let framesKey = "";
 function renderFrames() {
   const box = $("#frameList"); if (!box) return;
   const th = themeById(themeId);
-  const key = JSON.stringify([frameId, lampMods, th.hot, th.liqTop, th.liqBot, viewSel, myLamps.map(l => l.id + l.name)]);
-  if (key === framesKey && box.children.length) return;
+  const mark = () => { for (const b of box.children) b.classList.toggle("on", b.dataset.id === frameId && viewSel === "lamp"); };
+  // only rebuild the thumbnails when they'd actually look different (switching lamps just moves the highlight)
+  const key = JSON.stringify([Object.keys(lampMods).length ? frameId : "", lampMods, th.hot, th.liqTop, th.liqBot, myLamps.map(l => l.id + l.name)]);
+  if (key === framesKey && box.children.length) { mark(); return; }
   framesKey = key; box.innerHTML = "";
   for (const F0 of [...FRAMES, ...myLamps]) {
     const F = F0.id === frameId ? curFrame() : F0, mine = F0.id.startsWith("my");
-    const b = document.createElement("button"); b.className = "frame" + (F.id === frameId && viewSel === "lamp" ? " on" : "") + (mine ? " mine" : "");
+    const b = document.createElement("button"); b.className = "frame" + (mine ? " mine" : ""); b.dataset.id = F0.id;
     b.setAttribute("aria-label", F.name + " lamp");
     const L = 66, geo = { cx: 22, top: 4, L, gT: 4 + F.cap * L, gB: 4 + (F.cap + F.glass) * L, hwMax: Math.min(F.wk > 1.2 ? 15 : 11, F.glass * L * 0.21 * F.wk), bottom: 4 + L };
     b.innerHTML = `${thumbImg(frameSVG(F, geo, { id: "t", thumb: true, hot: th.hot, liqTop: th.liqTop, liqBot: th.liqBot }), 44, 74)}<span>${F0.name}</span>`;
@@ -1058,6 +1142,7 @@ function renderFrames() {
     }
     box.appendChild(b);
   }
+  mark();
 }
 function setFrame(id, mods) {
   frameId = id; store.set("frame", id);
@@ -1433,7 +1518,8 @@ function step1(dt) {
             if (tt >= mergeAfter()) {
               const [big, sm] = a.tr >= c.tr ? [a, c] : [c, a];
               sm.dying = big; touchTime.delete(key); alive--;
-              audio.blub(clamp(big.tr / (u * 0.12), 0, 1), true); haptic("soft", 250);
+              audio.blub(clamp(big.tr / (u * 0.12), 0, 1), true);
+              if (pointers.size || performance.now() - lastTouchT < 1500) haptic("soft", 250);   // only merges you caused: no buzzing out of nowhere
               if (sm === a) break; else continue;
             }
           } else touchTime.delete(key);
@@ -2213,8 +2299,10 @@ function renderLiqs() {
     box.appendChild(b);
   });
 }
-const CAPS = [["cone", "Cone"], ["spike", "Spike"], ["dome", "Dome"], ["knob", "Knob"], ["orb", "Orb"], ["flat", "Flat"], ["crown", "Crown"], ["antenna", "Antenna"]],
-  BASES = [["flare", "Flare"], ["fins", "Fins"], ["pedestal", "Pedestal"], ["block", "Block"], ["tripod", "Tripod"], ["orb", "Orb"], ["stack", "Stack"], ["saucer", "Saucer"]];
+const CAPS = [["cone", "Cone"], ["spike", "Spike"], ["dome", "Dome"], ["knob", "Knob"], ["orb", "Orb"], ["flat", "Flat"], ["crown", "Crown"], ["antenna", "Antenna"],
+  ["pagoda", "Pagoda"], ["onion", "Onion"], ["flame", "Flame"], ["saturn", "Saturn"], ["mushroom", "Toadstool"], ["star", "Star"]],
+  BASES = [["flare", "Flare"], ["fins", "Fins"], ["pedestal", "Pedestal"], ["block", "Block"], ["tripod", "Tripod"], ["orb", "Orb"], ["stack", "Stack"], ["saucer", "Saucer"],
+  ["deco", "Deco"], ["tulip", "Tulip"], ["column", "Column"], ["wave", "Wave"], ["feet", "Feet"]];
 function syncLampOpts() {
   const F = curFrame(), mb = $("#matOpts"); if (!mb) return;
   mb.innerHTML = "";
@@ -3078,6 +3166,7 @@ function tap(x, y) {
   audio.blub(clamp(hit.tr / (u * 0.12), 0, 1), false);
 }
 canvas.addEventListener("pointerdown", e => {
+  lastTouchT = performance.now();
   if (sleepFade > 0.02 && sleepAt && Date.now() > sleepAt) { sleepWake = true; sleepMin = 0; sleepAt = 0; syncEx(); }
   if (!started) return;
   if (sheetOpen) { closeSheet(); return; }
@@ -3133,7 +3222,7 @@ document.addEventListener("dblclick", e => e.preventDefault());
 function heal() {
   appEl.style.display = "none"; void appEl.offsetHeight; appEl.style.display = "";
   resize();
-  $("#ver").textContent = `Lull v66 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
+  $("#ver").textContent = `Lull v67 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
 }
 let wakeLock = null;
 async function keepAwake() { try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} }

@@ -27,6 +27,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         UNUserNotificationCenter.current().delegate = self
         LullAudio.shared.configureSession()
         NowPlaying.shared.setUpRemoteCommands()
+        // play / pause from the lava Live Activity
+        LullShared.toggleSound = { NowPlaying.shared.onToggle?(!NowPlaying.shared.playing) }
         return true
     }
     // tapping the bedtime reminder opens straight into the sleep session

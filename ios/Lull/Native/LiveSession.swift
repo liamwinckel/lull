@@ -1,24 +1,77 @@
 import ActivityKit
 import Foundation
+import UIKit
 
-/// The session timer on the Lock Screen and in the Dynamic Island.
+/// Lava in the Dynamic Island and on the Lock Screen.
+/// It appears when you leave the app while Lull is playing (or during a session), and while the app
+/// keeps playing in the background it nudges the lava clock every 2 seconds so the blobs keep flowing.
 @MainActor
 final class LiveSession {
     static let shared = LiveSession()
     private var activity: Activity<SessionActivityAttributes>?
-    var palette = LullShared.palette
+    private var ticker: Task<Void, Never>?
+    private var session: (name: String, end: Date)?
+    private var inBackground = false
+    var playing = false { didSet { if playing != oldValue { refresh() } } }
+    var palette = LullShared.palette { didSet { if palette != oldValue { push() } } }
 
-    func start(name: String, end: Date) {
+    private init() {
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { let s = LiveSession.shared; s.inBackground = true; s.refresh() }
+        }
+        nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { let s = LiveSession.shared; s.inBackground = false; s.refresh() }
+        }
+    }
+
+    func start(name: String, end: Date) { session = (name, end); refresh(force: true) }
+    func end() { session = nil; refresh() }
+
+    /// Show it when there's something to show, hide it otherwise.
+    private func refresh(force: Bool = false) {
+        let want = session != nil || (inBackground && (playing || activity != nil))   // paused stays up, with a play button
+        if want {
+            if activity == nil || force { request() } else { push() }
+            startTicker()
+        } else {
+            stopTicker(); endNow()
+        }
+    }
+
+    private func state() -> SessionActivityAttributes.ContentState {
+        .init(endDate: session?.end, hot: palette.hot, cool: palette.cool, liq: palette.liqBot,
+              t: Date().timeIntervalSince1970, title: session?.name ?? NowPlaying.shared.scapeName, playing: playing)
+    }
+
+    private func request() {
         endNow()
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let state = SessionActivityAttributes.ContentState(endDate: end, hot: palette.hot, cool: palette.cool)
-        activity = try? Activity.request(attributes: SessionActivityAttributes(sessionName: name),
-                                         content: .init(state: state, staleDate: end.addingTimeInterval(60)))
+        activity = try? Activity.request(attributes: SessionActivityAttributes(sessionName: session?.name ?? "Lull"),
+                                         content: .init(state: state(), staleDate: nil))
     }
-    func end() { endNow() }
+    private func push() {
+        guard let a = activity else { return }
+        let st = state()
+        Task { await a.update(.init(state: st, staleDate: nil)) }
+    }
     private func endNow() {
         guard let a = activity else { return }
         activity = nil
         Task { await a.end(nil, dismissalPolicy: .immediate) }
     }
+
+    // the lava only needs to move while it's on screen elsewhere, i.e. while the app is in the background
+    private func startTicker() {
+        guard ticker == nil else { return }
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let self else { return }
+                if self.inBackground && self.playing { self.push() }
+                if let s = self.session, Date() > s.end.addingTimeInterval(5) { self.session = nil; self.refresh() }
+            }
+        }
+    }
+    private func stopTicker() { ticker?.cancel(); ticker = nil }
 }

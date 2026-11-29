@@ -44,6 +44,16 @@ final class Haptics {
         }
     }
 
+    /// Restart the engine from scratch (after anything that may have quietly stopped it, like a preset
+    /// changing the sound). Cheap, and it's what keeps haptics from going silent.
+    func refresh() {
+        guard supported else { return }
+        let old = engine
+        engine = nil; running = false; starting = false
+        old?.stop(completionHandler: nil)
+        wake()                                    // a fresh engine, so nothing about the old one can linger
+    }
+
     /// intensity and sharpness for each kind of moment (0...1)
     private func feel(_ kind: String) -> (Float, Float) {
         switch kind {

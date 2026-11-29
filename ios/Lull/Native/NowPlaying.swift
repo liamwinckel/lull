@@ -6,7 +6,7 @@ final class NowPlaying {
     static let shared = NowPlaying()
     var onToggle: ((Bool) -> Void)?
     var session: String? { didSet { refresh() } }
-    var playing = false { didSet { if playing != oldValue { refresh() } } }
+    var playing = false { didSet { if playing != oldValue { refresh(); LiveSession.shared.playing = playing } } }
     var scapeName = "Drone" { didSet { if scapeName != oldValue { refresh() } } }
 
     func setUpRemoteCommands() {

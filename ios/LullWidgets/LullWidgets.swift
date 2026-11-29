@@ -279,43 +279,148 @@ struct QuickCalmView: View {
 }
 
 // MARK: - Live Activity (Lock Screen + Dynamic Island)
+//
+// The island stays black and the lava lives at its edges: blobs that bulge out of the black and melt
+// back in, so the island itself seems to warp. The app nudges the lava clock every 2 seconds while
+// it plays in the background, and each update glides the blobs on.
+
+/// Gooey blobs (no background) at unit-space positions.
+struct Goo: View {
+    struct B { var x: CGFloat; var y: CGFloat; var d: CGFloat }
+    let blobs: [B]
+    let hot: Color, cool: Color
+    var soft: CGFloat = 0.1      // blur, as a fraction of the smaller side
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width, h = geo.size.height, m = min(w, h)
+            let mask = ZStack {
+                Color.black
+                ForEach(0..<blobs.count, id: \.self) { i in
+                    Ellipse().fill(.white)
+                        .frame(width: blobs[i].d * m, height: blobs[i].d * m)
+                        .position(x: blobs[i].x * w, y: blobs[i].y * h)
+                }
+            }
+            .drawingGroup()
+            .blur(radius: m * soft)
+            .contrast(7)
+            .luminanceToAlpha()
+            ZStack {
+                LinearGradient(colors: [cool, hot], startPoint: .top, endPoint: .bottom).mask(mask).blur(radius: m * 0.12).opacity(0.6)
+                LinearGradient(colors: [cool, hot], startPoint: .top, endPoint: .bottom)
+                    .overlay(RadialGradient(colors: [.white.opacity(0.4), .clear], center: .init(x: 0.35, y: 0.3), startRadius: 0, endRadius: m * 0.6))
+                    .mask(mask)
+            }
+        }
+    }
+}
+
+enum IslandLava {
+    private static func s(_ t: Double, _ p: Double, _ ph: Double) -> CGFloat { CGFloat(sin(2 * .pi * t / p + ph)) }
+    /// lava clinging to the island's edge: `inward` is the side facing the camera (1 = right, 0 = left)
+    static func edge(_ t: Double, inward: CGFloat) -> [Goo.B] {
+        let fx: (CGFloat) -> CGFloat = { inward == 1 ? $0 : 1 - $0 }
+        return [
+            .init(x: fx(1.08), y: 0.5 + 0.08 * s(t, 9, 0), d: 0.95 + 0.12 * s(t, 7, 1)),        // the lava attached to the island
+            .init(x: fx(0.62 + 0.12 * s(t, 11, 2)), y: 0.5 + 0.3 * s(t, 8, 0.5), d: 0.42),        // a blob stretching away and back
+            .init(x: fx(0.4 + 0.1 * s(t, 13, 4)), y: 0.5 + 0.25 * s(t, 10, 3), d: 0.26 + 0.06 * s(t, 6, 2)),
+        ]
+    }
+    /// one blob that slowly changes shape (minimal)
+    static func single(_ t: Double) -> [Goo.B] {
+        [.init(x: 0.5 + 0.08 * s(t, 7, 0), y: 0.5 + 0.08 * s(t, 9, 1), d: 0.7),
+         .init(x: 0.5 - 0.12 * s(t, 7, 0), y: 0.5 - 0.1 * s(t, 9, 1), d: 0.45)]
+    }
+    /// a wide band: lava pooled along the bottom with blobs rising into the black
+    static func band(_ t: Double) -> [Goo.B] {
+        var b: [Goo.B] = [.init(x: 0.5, y: 1.55, d: 3.2)]       // the pool (mostly below the bottom edge)
+        for i in 0..<6 {
+            let fi = Double(i), p = 9 + fi * 2.3
+            let rise = (1 - cos(2 * .pi * t / p + fi * 1.9)) / 2        // 0 at the pool, 1 at the top
+            b.append(.init(x: CGFloat(0.08 + fi * 0.168) + 0.04 * s(t, p * 1.6, fi),
+                           y: 1.0 - 0.75 * CGFloat(rise), d: 0.42 + 0.12 * CGFloat(fi.truncatingRemainder(dividingBy: 3)) / 2))
+        }
+        return b
+    }
+}
 
 struct SessionLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: SessionActivityAttributes.self) { ctx in
-            HStack(spacing: 14) {
-                Circle()
-                    .fill(RadialGradient(colors: [Color(hex: ctx.state.hot), Color(hex: ctx.state.cool)], center: .init(x: 0.4, y: 0.35), startRadius: 0, endRadius: 22))
-                    .frame(width: 36, height: 36)
-                    .shadow(color: Color(hex: ctx.state.hot).opacity(0.7), radius: 8)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(ctx.attributes.sessionName).font(.headline)
-                    Text("Breathe with the lamp").font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text(timerInterval: Date.now...max(ctx.state.endDate, Date.now), countsDown: true)
-                    .font(.title3.monospacedDigit()).frame(width: 64)
-            }
-            .padding()
-            .activityBackgroundTint(Color.black.opacity(0.6))
+            LockScreenLava(st: ctx.state)
+                .activityBackgroundTint(Color.black.opacity(0.75))
         } dynamicIsland: { ctx in
-            DynamicIsland {
+            let st = ctx.state, hot = Color(hex: st.hot), cool = Color(hex: st.cool)
+            return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Circle().fill(Color(hex: ctx.state.hot)).frame(width: 28, height: 28)
+                    Goo(blobs: IslandLava.edge(st.t, inward: 1), hot: hot, cool: cool)
+                        .frame(width: 44, height: 44).animation(.linear(duration: 2), value: st.t)
                 }
-                DynamicIslandExpandedRegion(.center) { Text(ctx.attributes.sessionName).font(.headline) }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text(timerInterval: Date.now...max(ctx.state.endDate, Date.now), countsDown: true)
-                        .monospacedDigit().frame(width: 56)
+                    Button(intent: ToggleSoundIntent()) {
+                        Image(systemName: st.playing ? "pause.fill" : "play.fill").font(.title3).foregroundStyle(.white)
+                            .frame(width: 44, height: 44).background(hot.opacity(0.3), in: Circle())
+                    }.buttonStyle(.plain)
+                }
+                DynamicIslandExpandedRegion(.center) {
+                    VStack(spacing: 2) {
+                        Text(st.title).font(.headline).foregroundStyle(.white)
+                        if let end = st.endDate {
+                            Text(timerInterval: Date.now...max(end, Date.now), countsDown: true).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
+                        } else {
+                            Text("Lull").font(.caption).foregroundStyle(.white.opacity(0.6))
+                        }
+                    }
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    Goo(blobs: IslandLava.band(st.t), hot: hot, cool: cool, soft: 0.14)
+                        .frame(height: 46).animation(.linear(duration: 2), value: st.t)
                 }
             } compactLeading: {
-                Circle().fill(Color(hex: ctx.state.hot)).frame(width: 14, height: 14)
+                Goo(blobs: IslandLava.edge(st.t, inward: 1), hot: hot, cool: cool)
+                    .frame(width: 26, height: 26).animation(.linear(duration: 2), value: st.t)
             } compactTrailing: {
-                Text(timerInterval: Date.now...max(ctx.state.endDate, Date.now), countsDown: true)
-                    .monospacedDigit().frame(width: 40)
+                if let end = st.endDate {
+                    Text(timerInterval: Date.now...max(end, Date.now), countsDown: true)
+                        .monospacedDigit().font(.caption2).foregroundStyle(cool).frame(width: 40)
+                } else {
+                    Goo(blobs: IslandLava.edge(st.t + 3.7, inward: 0), hot: hot, cool: cool)
+                        .frame(width: 26, height: 26).animation(.linear(duration: 2), value: st.t)
+                }
             } minimal: {
-                Circle().fill(Color(hex: ctx.state.hot)).frame(width: 12, height: 12)
+                Goo(blobs: IslandLava.single(st.t), hot: hot, cool: cool)
+                    .frame(width: 22, height: 22).animation(.linear(duration: 2), value: st.t)
             }
+            .keylineTint(hot)
         }
+    }
+}
+
+struct LockScreenLava: View {
+    let st: SessionActivityAttributes.ContentState
+    var body: some View {
+        let hot = Color(hex: st.hot), cool = Color(hex: st.cool)
+        ZStack(alignment: .leading) {
+            Goo(blobs: IslandLava.band(st.t), hot: hot, cool: cool, soft: 0.14)
+                .opacity(0.9)
+                .animation(.linear(duration: 2), value: st.t)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(st.title).font(.headline).foregroundStyle(.white)
+                    if let end = st.endDate {
+                        Text(timerInterval: Date.now...max(end, Date.now), countsDown: true).font(.subheadline.monospacedDigit()).foregroundStyle(.white.opacity(0.8))
+                    } else {
+                        Text("Lull is playing").font(.subheadline).foregroundStyle(.white.opacity(0.7))
+                    }
+                }
+                Spacer()
+                Button(intent: ToggleSoundIntent()) {
+                    Image(systemName: st.playing ? "pause.fill" : "play.fill").font(.title3).foregroundStyle(.white)
+                        .frame(width: 44, height: 44).background(.white.opacity(0.15), in: Circle())
+                }.buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 30)
+        }
+        .frame(height: 96)
     }
 }
