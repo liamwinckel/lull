@@ -345,8 +345,11 @@
   #pw .pwin{width:min(100%,440px);box-sizing:border-box;padding:28px 24px calc(env(safe-area-inset-bottom) + 22px);color:#fff;
     transform:translateY(30px);transition:transform .6s cubic-bezier(.16,1,.3,1)}
   #pw.show .pwin{transform:none}
-  #pw .pwx{position:absolute;right:18px;top:calc(env(safe-area-inset-top) + 14px);width:34px;height:34px;border-radius:17px;border:none;
-    background:rgba(255,255,255,.12);color:#fff;font-size:15px}
+  #pw .pwx{position:absolute;right:14px;top:calc(env(safe-area-inset-top) + 10px);width:44px;height:44px;border-radius:22px;border:none;padding:0;margin:0;
+    -webkit-appearance:none;appearance:none;display:grid;place-items:center;background:transparent;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+  #pw .pwx::before{content:"";position:absolute;inset:5px;border-radius:50%;background:rgba(255,255,255,.14);transition:background .2s}
+  #pw .pwx:active::before{background:rgba(255,255,255,.28)}
+  #pw .pwx svg{position:relative;width:14px;height:14px;stroke:#fff;stroke-width:2.2;stroke-linecap:round;fill:none}
   #pw .pwk{font-size:11px;letter-spacing:.32em;text-transform:uppercase;opacity:.7;margin-bottom:10px}
   #pw h2{margin:0 0 8px;font-size:30px;font-weight:300;line-height:1.15;letter-spacing:-.01em}
   #pw h2 b{font-weight:600;background:linear-gradient(90deg,var(--cool),var(--hot));-webkit-background-clip:text;background-clip:text;color:transparent}
@@ -543,7 +546,7 @@
 </div>
 
 <div id="pw" aria-hidden="true" role="dialog" aria-label="Lull Premium"><div class="pwin">
-  <button class="pwx" id="pwX" aria-label="Close">✕</button>
+  <button class="pwx" id="pwX" aria-label="Close"><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
   <div class="pwk">Lull Premium</div>
   <h2 id="pwTitle">Make the lamp <b>truly yours</b></h2>
   <p class="pwsub" id="pwSub">Try everything free for 7 days. Cancel anytime.</p>
@@ -551,6 +554,7 @@
     <li><i>✦</i>The full library of 60+ looks</li>
     <li><i>✎</i>Lamp design lab: finishes, caps, bases</li>
     <li><i>♡</i>Save your own presets and lamps</li>
+    <li><i>▣</i>Live lava widgets for your Home Screen</li>
     <li><i>↻</i>Shuffle for a fresh look anytime</li>
   </ul>
   <div class="plan"><div><b id="pwPlan">7 days free</b><small id="pwPrice">then $9.99 / year · about $0.83 a month</small></div><em>BEST VALUE</em></div>
@@ -3317,11 +3321,13 @@ const PW = (() => {
   const COPY = {
     welcome: ["Make the lamp <b>truly yours</b>", "Try everything free for 7 days. Cancel anytime."],
     presets: ["Every look, <b>unlocked</b>", "The full preset library, shuffle, and your own saved looks."],
+    widgets: ["Lava on your <b>Home Screen</b>", "Live, moving lava widgets in your lamp's colours, full screen or as a little lamp."],
     design:  ["Design <b>your own lamp</b>", "Finishes, caps, bases and proportions: build a lamp that's only yours."],
   };
   function sync() {
     const on = unlocked();
     document.querySelectorAll('.card[data-card="lamp"],.card[data-card="presets"]').forEach(c => c.classList.toggle("locked", !on));
+    nat("premium", { on });
   }
   function show(kind) {
     why = kind; const [t, sub] = COPY[kind] || COPY.welcome;
@@ -3348,7 +3354,8 @@ const PW = (() => {
     if (why !== "welcome" && !store.get("trialUsed", false)) grant("trial", "Free trial started · sample, nothing charged");
     else hide();
   });
-  $("#pwX").addEventListener("click", hide);
+  $("#pwX").addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); hide(); });
+  ["pointerdown", "pointermove", "pointerup", "touchstart", "touchmove", "touchend"].forEach(t => el.addEventListener(t, e => e.stopPropagation()));
   $("#pwRestore").addEventListener("click", () => { if (unlocked()) { hide(); showToast("Purchases restored"); } else showToast("Nothing to restore yet"); });
   $("#pwReset").addEventListener("click", () => { store.set("premium", "none"); store.set("trialUsed", false); store.set("pwSeen", false); sync(); hide(); showToast("Demo reset: Premium locked again"); });
   // any tap on a locked card's controls opens the paywall instead (browsing tabs and categories still works)
@@ -3366,6 +3373,7 @@ const PW = (() => {
   };
   ["pointerdown", "touchstart", "mousedown", "click", "input", "change", "submit", "contextmenu"].forEach(t => $("#sheet").addEventListener(t, guard, { capture: true, passive: false }));
   sync();
+  window.__lullPremium = kind => show(kind || "widgets");
   return { show, sync, unlocked, maybeWelcome() { if (!store.get("pwSeen", false) && !unlocked()) { store.set("pwSeen", true); setTimeout(() => show("welcome"), 900); } } };
 })();
 $("#start").addEventListener("click", () => {

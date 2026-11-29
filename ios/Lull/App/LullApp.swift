@@ -48,6 +48,7 @@ final class AppState: ObservableObject {
     static let shared = AppState()
     weak var bridge: LampBridge?
     private var pendingSession: String?
+    private var pendingPaywall = false
     var lampReady = false { didSet { flush() } }
 
     func startSession(_ id: String) {
@@ -58,9 +59,12 @@ final class AppState: ObservableObject {
         // lull://session/<id>
         guard url.scheme == "lull" else { return }
         if url.host == "session", let id = url.pathComponents.dropFirst().first { startSession(id) }
+        if url.host == "premium" { pendingPaywall = true; flush() }
     }
     private func flush() {
-        guard lampReady, let id = pendingSession, let bridge else { return }
+        guard lampReady, let bridge else { return }
+        if pendingPaywall { pendingPaywall = false; bridge.run("window.__lullPremium && window.__lullPremium('widgets')") }
+        guard let id = pendingSession else { return }
         pendingSession = nil
         bridge.run("window.__lullStartSession && window.__lullStartSession('\(id)')")
     }

@@ -23,6 +23,11 @@ enum LullShared {
         var name = "Classic"
         var hot = "#ff6a3d", cool = "#ffb347", liqTop = "#0b0306", liqBot = "#3a0a12"
     }
+    /// Lull Premium (trial or subscription): live widgets unlock with it.
+    static var premium: Bool {
+        get { defaults.bool(forKey: "premium") }
+        set { defaults.set(newValue, forKey: "premium") }
+    }
     static var palette: Palette {
         get { (defaults.data(forKey: "palette")).flatMap { try? JSONDecoder().decode(Palette.self, from: $0) } ?? Palette() }
         set { defaults.set(try? JSONEncoder().encode(newValue), forKey: "palette") }

@@ -370,6 +370,7 @@ struct LavaEntry: TimelineEntry {
     let palette: LullShared.Palette
     let style: LampStyle
     let buttons: Bool
+    var premium = true
 }
 
 struct LavaProvider: AppIntentTimelineProvider {
@@ -380,6 +381,10 @@ struct LavaProvider: AppIntentTimelineProvider {
     }
     func timeline(for c: LampWidgetIntent, in context: Context) async -> Timeline<LavaEntry> {
         let now = Date(), p = LullShared.palette
+        // without Premium the lava rests (one still frame) with an invitation to unlock it
+        guard LullShared.premium else {
+            return Timeline(entries: [LavaEntry(date: now, palette: p, style: c.style, buttons: c.buttons, premium: false)], policy: .never)
+        }
         let entries = (0..<Self.frames).map {
             LavaEntry(date: now.addingTimeInterval(Double($0) * Self.step), palette: p, style: c.style, buttons: c.buttons)
         }
@@ -391,6 +396,7 @@ struct LampWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: "LullLamp", intent: LampWidgetIntent.self, provider: LavaProvider()) { entry in
             LampWidgetView(entry: entry)
+                .overlay(alignment: .bottom) { if !entry.premium { LockedBadge(hot: Color(hex: entry.palette.hot)) } }
                 .containerBackground(for: .widget) {
                     if entry.style == .lamp {
                         // behind the lamp: the lava itself, blurred and dimmed, shifting as it moves (as in the app)
@@ -403,13 +409,26 @@ struct LampWidget: Widget {
                         LinearGradient(colors: [Color(hex: entry.palette.liqTop), .black], startPoint: .top, endPoint: .bottom)
                     }
                 }
-                .widgetURL(URL(string: "lull://open"))
+                .widgetURL(URL(string: entry.premium ? "lull://open" : "lull://premium"))
         }
         .configurationDisplayName("Lava lamp")
         .description("Slowly moving lava in your lamp's colours. Long-press and choose Edit Widget for full screen or lamp.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
         .contentMarginsDisabled()
         .containerBackgroundRemovable(true)   // iOS may drop the background (StandBy, Clear Home Screens)
+    }
+}
+
+/// Shown on the lava widget without Premium: the lava holds still, with a gentle way to unlock it.
+struct LockedBadge: View {
+    let hot: Color
+    var body: some View {
+        Label("Unlock live lava", systemImage: "lock.fill")
+            .font(.caption2.weight(.semibold)).foregroundStyle(.white)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(.black.opacity(0.45), in: Capsule())
+            .overlay(Capsule().stroke(hot.opacity(0.6), lineWidth: 0.8))
+            .padding(.bottom, 10)
     }
 }
 

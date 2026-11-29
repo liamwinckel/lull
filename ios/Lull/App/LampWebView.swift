@@ -125,6 +125,10 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
                 sessionStart = nil
             }
 
+        case "premium":
+            let on = b["on"] as? Bool ?? false
+            if on != LullShared.premium { LullShared.premium = on; WidgetCenter.shared.reloadAllTimelines() }
+
         case "reminder":
             Reminders.set(on: b["on"] as? Bool ?? false, hour: Int(num(b["hour"])), minute: Int(num(b["minute"])))
 
