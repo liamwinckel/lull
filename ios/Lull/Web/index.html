@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Lull">
 <meta name="theme-color" content="#000000">
-<link rel="apple-touch-icon" href="icon-v2-180.png">
+<link rel="apple-touch-icon" href="icon-v3-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <title>Lull — Lava Lamp</title>
 <style>
@@ -331,6 +331,7 @@
   #start{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
     background:rgba(0,0,0,.28);transition:opacity 1.4s ease;text-align:center;padding:24px}
   #start.gone{opacity:0;pointer-events:none}
+  #start .mark{width:74px;height:92px;filter:drop-shadow(0 6px 24px rgba(255,110,40,.45));margin-bottom:-2px}
   #start .t{font-size:44px;font-weight:200;letter-spacing:.3em;margin-left:.3em}
   #start .s{font-size:13px;letter-spacing:.3em;text-transform:uppercase;opacity:.75;animation:pulse 3.2s ease-in-out infinite}
   #start .h{position:absolute;bottom:calc(env(safe-area-inset-bottom) + 40px);font-size:12px;line-height:1.8;opacity:.5}
@@ -542,6 +543,12 @@
 </div></div>
 
 <div id="start">
+  <svg class="mark" viewBox="250 150 560 700" aria-hidden="true"><defs>
+    <filter id="mkGoo" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="26"/><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 60 -26"/></filter>
+    <linearGradient id="mkLava" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#ffd25a"/><stop offset=".55" stop-color="#ff7a2a"/><stop offset="1" stop-color="#ff2f5a"/></linearGradient></defs>
+    <g filter="url(#mkGoo)" fill="url(#mkLava)"><rect x="300" y="210" width="165" height="560" rx="82"/><rect x="300" y="630" width="440" height="160" rx="80"/>
+    <circle cx="700" cy="480" r="62"/><circle cx="625" cy="330" r="34"/><circle cx="745" cy="600" r="40"/></g>
+    <ellipse cx="350" cy="300" rx="22" ry="60" fill="#fff" opacity=".35"/></svg>
   <div class="t">LULL</div>
   <div class="s">Tap to begin</div>
   <div class="h">Drag to stir · Tap a blob to split it<br>Headphones recommended</div>
@@ -3313,7 +3320,7 @@ document.addEventListener("dblclick", e => e.preventDefault());
 function heal() {
   appEl.style.display = "none"; void appEl.offsetHeight; appEl.style.display = "";
   resize();
-  $("#ver").textContent = `Lull v70 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
+  $("#ver").textContent = `Lull v71 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
 }
 let wakeLock = null;
 async function keepAwake() { try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} }
