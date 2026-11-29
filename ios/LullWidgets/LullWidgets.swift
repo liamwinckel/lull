@@ -141,12 +141,13 @@ struct Metaballs: Shape {
     }
 }
 
-/// The lava itself: crisp, glossy blobs that melt into each other and into the pool at the bottom.
+/// The lava itself: crisp, glossy blobs that glide continuously. Widgets can only animate simple things
+/// like position, so each blob is a crisp vector circle that glides from frame to frame (every glide runs
+/// straight into the next, so the motion never stops). Overlapping blobs read as one melted mass.
 struct LavaField: View {
     static func balls(_ bl: [LavaMotion.Blob], w: CGFloat, h: CGFloat, u: CGFloat, scale: CGFloat, topPool: Bool) -> [Metaballs.Ball] {
         var out: [Metaballs.Ball] = []
         for b in bl { out.append(.init(x: b.x * w, y: b.y * h, r: b.d * u * 0.62 * scale)) }
-        // the pool along the bottom (and a little at the top): a row of big, mostly hidden blobs
         for k in 0..<4 { out.append(.init(x: w * (0.12 + 0.25 * CGFloat(k)), y: h + u * 0.16, r: u * 0.3 * scale)) }
         if topPool { for k in 0..<3 { out.append(.init(x: w * (0.25 + 0.25 * CGFloat(k)), y: -u * 0.12, r: u * 0.17)) } }
         return out
@@ -162,32 +163,29 @@ struct LavaField: View {
             let w = geo.size.width, h = geo.size.height, u = min(w, h * 0.55)
             let hot = Color(hex: p.hot), cool = Color(hex: p.cool)
             let bl = LavaMotion.blobs(at: t, count: count)
-            let shape = Metaballs(balls: Self.balls(bl, w: w, h: h, u: u, scale: scale, topPool: topPool))
+            let balls = Self.balls(bl, w: w, h: h, u: u, scale: scale, topPool: topPool)
+            let wax = ZStack {
+                ForEach(0..<balls.count, id: \.self) { i in
+                    Circle().frame(width: balls[i].r * 2, height: balls[i].r * 2).position(x: balls[i].x, y: balls[i].y)
+                }
+            }
             ZStack {
                 LinearGradient(colors: [Color(hex: p.liqTop), Color(hex: p.liqBot)], startPoint: .top, endPoint: .bottom)
-                if glow {
-                    shape.fill(hot, style: FillStyle(eoFill: true)).blur(radius: u * 0.12).opacity(0.45)
-                }
+                if glow { hot.mask(wax).blur(radius: u * 0.12).opacity(0.45) }
                 ZStack {
                     LinearGradient(colors: [cool, hot], startPoint: .top, endPoint: .bottom)
-                    // depth: lit from above, darker underneath
                     LinearGradient(colors: [.white.opacity(0.16), .clear, .black.opacity(0.26)], startPoint: .top, endPoint: .bottom)
                     // a glossy highlight riding on each blob
                     ForEach(0..<bl.count, id: \.self) { i in
-                        let d = bl[i].d * u * 1.24 * scale
+                        let d = balls[i].r * 2
                         Ellipse().fill(RadialGradient(colors: [.white.opacity(0.5), .white.opacity(0)], center: .center, startRadius: 0, endRadius: d * 0.24))
                             .frame(width: d * 0.52, height: d * 0.36)
-                            .position(x: bl[i].x * w - d * 0.13, y: bl[i].y * h - d * 0.19)
+                            .position(x: balls[i].x - d * 0.13, y: balls[i].y - d * 0.19)
                     }
                 }
-                .clipShape(shape, style: FillStyle(eoFill: true, antialiased: true))
-                // a fine rim of light around the edge of the wax
-                shape.stroke(cool.opacity(0.35), lineWidth: 0.6)
+                .mask(wax)
             }
-            // each new frame melts into the next (outlines can't glide, so they cross-fade)
-            .id(Int(t))
-            .transition(.opacity)
-            .animation(.easeInOut(duration: 1.6), value: Int(t))
+            .animation(.linear(duration: LavaProvider.step), value: t)   // each glide runs straight into the next
         }
     }
 }
