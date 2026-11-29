@@ -20,8 +20,8 @@ final class Haptics {
             e.isAutoShutdownEnabled = true            // sleeps when idle, wakes on the next tap
             e.resetHandler = { [weak self] in Task { @MainActor in self?.engine = nil; self?.start() } }
             e.stoppedHandler = { _ in }
-            try e.start()
             engine = e
+            e.start { _ in }                          // starts in the background; never holds up the app
         } catch { engine = nil }
     }
 
@@ -46,10 +46,13 @@ final class Haptics {
             CHHapticEventParameter(parameterID: .hapticIntensity, value: i),
             CHHapticEventParameter(parameterID: .hapticSharpness, value: s),
         ], relativeTime: 0)
-        do {
-            let player = try engine.makePlayer(with: CHHapticPattern(events: [ev], parameters: []))
-            try engine.start()
-            try player.start(atTime: CHHapticTimeImmediate)
-        } catch { fallback.impactOccurred(intensity: CGFloat(i)) }
+        guard let player = try? engine.makePlayer(with: CHHapticPattern(events: [ev], parameters: [])) else {
+            fallback.impactOccurred(intensity: CGFloat(i)); return
+        }
+        do { try player.start(atTime: CHHapticTimeImmediate) }
+        catch {
+            // the engine was resting: wake it in the background, then tap
+            engine.start { err in if err == nil { try? player.start(atTime: CHHapticTimeImmediate) } }
+        }
     }
 }

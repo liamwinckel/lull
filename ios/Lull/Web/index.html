@@ -1766,7 +1766,8 @@ function perfWatch(raw) {
   else if (fastT > 6 && resQ < 1) { resQ = Math.min(1, resQ + 0.08); applyRes(); fastT = 0; resLock = 4; }
 }
 function applyRes() {
-  S = Math.min(window.devicePixelRatio || 1, 2) * 0.72 * resQ;
+  // the iPhone app can afford a sharper lamp than Safari: up to the full Retina screen
+  S = (NATIVE ? Math.min(window.devicePixelRatio || 1, 3) * 0.85 : Math.min(window.devicePixelRatio || 1, 2) * 0.72) * resQ;
   canvas.width = Math.round(W * S); canvas.height = Math.round(H * S);
   gl.viewport(0, 0, canvas.width, canvas.height);
 }
@@ -1797,7 +1798,7 @@ function frame(now) {
 /* ---------- audio ---------- */
 const audio = (() => {
   let hushUntil = 0, hushT = 0, unplugged = false, AC = null, master, dry, fx, ambF, amb, ambBus, popBus, toneBus, lavaBus, fb, hideT = 0, lastBlub = 0;
-  let scapeG = {}, musicBus, hzBus, breathBus, brG, brF, hzOsc = [], nextNote = 2, lastLvl = 0, wnb = null, lastPh = -1;
+  let scapeG = {}, musicBus, hzBus, breathBus, brG, brF, hzOsc = [], nextNote = 2, lastLvl = 0, wnb = null, lastPh = -1, lastBrSent = 0;
   // D major pentatonic, low and gentle
   const PENTA = [73.42, 82.41, 92.5, 110, 123.47, 146.83, 164.81, 185, 220, 246.94, 293.66, 329.63, 369.99, 440];
   const SCALE = [220, 261.63, 293.66, 329.63, 392, 440, 523.25, 587.33, 659.25];
@@ -1805,6 +1806,7 @@ const audio = (() => {
     if (AC) return;
     try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
     try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+    if (NATIVE) AC.suspend().catch(() => {});
     master = AC.createGain(); master.gain.value = 0; master.connect(AC.destination);
     dry = AC.createGain(); dry.connect(master);
     ambBus = AC.createGain(); ambBus.connect(master);
@@ -1915,7 +1917,8 @@ const audio = (() => {
       breathBus.gain.setTargetAtTime(breathVol * 1.3, AC.currentTime, 0.2);
     }
   }
-  function resume() { if (AC && AC.state !== "running") AC.resume().catch(() => {}); }
+  // in the iPhone app every sound plays natively, so the web audio stays asleep (no crackle, no wasted work)
+  function resume() { if (NATIVE) return; if (AC && AC.state !== "running") AC.resume().catch(() => {}); }
   function env(o, peak, a, rel, bus) {
     const tt = AC.currentTime, gg = AC.createGain();
     gg.gain.setValueAtTime(0, tt); gg.gain.linearRampToValueAtTime(peak, tt + a);
@@ -2005,6 +2008,14 @@ const audio = (() => {
       });
     },
     breath(lvl) {
+      if (NATIVE) {
+        // the breath sound follows the lava: it swells while the breath is moving, rests on the holds
+        const rate = Math.abs(lvl - lastLvl) / 0.15; lastLvl = lvl;
+        const on = breathPhase === 0 || breathPhase === 2;
+        const g = on && soundOn ? Math.min(0.55, rate * 1.6) * breathVol * 1.3 : 0;
+        if (g > 0 || lastBrSent > 0) nat("breath", { g, f: breathPhase === 0 ? 420 + lvl * 1100 : 260 + lvl * 700 });
+        lastBrSent = g; return;
+      }
       if (!AC || !ambF) return;
       ambF.frequency.setTargetAtTime(340 + lvl * 380, AC.currentTime, 0.4);
       amb.gain.setTargetAtTime(0.5 + lvl * 0.25, AC.currentTime, 0.4);
@@ -3115,7 +3126,7 @@ document.addEventListener("dblclick", e => e.preventDefault());
 function heal() {
   appEl.style.display = "none"; void appEl.offsetHeight; appEl.style.display = "";
   resize();
-  $("#ver").textContent = `Lull v64 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
+  $("#ver").textContent = `Lull v65 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
 }
 let wakeLock = null;
 async function keepAwake() { try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} }

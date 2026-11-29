@@ -83,6 +83,9 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
             LullAudio.shared.fx(b["k"] as? String ?? "plip", size: Float(num(b["s"])), merge: b["m"] as? Bool ?? false,
                                 y: Float(num(b["y"])), style: b["st"] as? String ?? "chime", vol: Float(num(b["v"])))
 
+        case "breath":
+            LullAudio.shared.breath(gain: Float(num(b["g"])), freq: Float(num(b["f"])))
+
         case "haptic":
             Haptics.shared.play(b["k"] as? String ?? "light")
 

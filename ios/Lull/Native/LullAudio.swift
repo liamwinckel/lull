@@ -60,6 +60,11 @@ final class LullAudio {
         if ph == 0, on, music == "bowl" { play("bowl", Self.pick(0, 6), 0.8); nextNote = 9 }
     }
     func chime() { if on { play("bowl", Self.penta[5], 0.9) } }
+    /// the breath sound: soft air that swells while the lava breathes (gain and pitch arrive ~7 times a second)
+    func breath(gain: Float, freq: Float) {
+        synth.brT = on ? gain : 0; synth.brFT = max(120, freq)
+        if gain > 0 { startEngine() }
+    }
 
     // MARK: touch sounds (mirror the lamp's web synth)
     private static let scale: [Float] = [220, 261.63, 293.66, 329.63, 392, 440, 523.25, 587.33, 659.25]
@@ -248,6 +253,7 @@ final class Synth {
     let sr: Float
     // targets
     var masterT: Float = 0, ambT: Float = 1, musicT: Float = 0.8, hzT: Float = 0, hzFreqT: Float = 0, sleepT: Float = 1
+    var brT: Float = 0, brFT: Float = 500      // breath sound: loudness and pitch
     private var scapeT = SIMD4<Float>(1, 0, 0, 0)           // drone, underwater, rain, ocean
     // smoothed values
     private var master: Float = 0, amb: Float = 1, mus: Float = 0.8, hzG: Float = 0, hzF: Float = 0, sleep: Float = 1
@@ -268,6 +274,8 @@ final class Synth {
     private var ocL = Biquad(), ocH = Biquad()
     // tone
     private var hzPh = SIMD4<Float>(repeating: 0)
+    // breath
+    private var brG: Float = 0, brF: Float = 500, brBP = Biquad()
     // echo for music
     private var echo: [Float], echoI = 0, echoLP = Biquad()
     private var t: Double = 0, ctl = 0
@@ -300,6 +308,7 @@ final class Synth {
         }
         let twoPi: Float = 2 * .pi, inv = 1 / sr
         let kFast = 1 - expf(-1 / (0.15 * sr)), kSlow = 1 - expf(-1 / (1.4 * sr)), kMaster = 1 - expf(-1 / (0.5 * sr))
+        let kBr = 1 - expf(-1 / (0.25 * sr))
         for i in 0..<n {
             // slowly changing things, every 64 samples
             if ctl == 0 {
@@ -307,6 +316,7 @@ final class Synth {
                 droneFilt.set(.lowpass, max(120, 340 + 110 * sinf(twoPi * 0.035 * ts)), 0.8, sr)
                 uwF.set(.lowpass, 230 + 70 * sinf(twoPi * 0.05 * ts), 1.2, sr)
                 ocL.set(.lowpass, max(150, 650 + 380 * sinf(twoPi * 0.085 * ts)), 0.707, sr)
+                brBP.set(.bandpass, brF, 0.7, sr)
             }
             ctl = (ctl + 1) & 63
             t += Double(inv)
@@ -319,6 +329,10 @@ final class Synth {
             scapeG += (scapeT - scapeG) * kSlow
 
             let w = white()
+            // breath: band-passed air, eased so it never clicks
+            brG += (brT - brG) * kBr
+            brF += (brFT - brF) * kBr
+            let br = brG > 1e-4 ? brBP.process(w) * brG : 0
             brown = (brown + 0.02 * w) / 1.02
             let b = brown * 3.5
 
@@ -395,7 +409,7 @@ final class Synth {
             echoI += 1; if echoI >= echo.count { echoI = 0 }
             m += dl + fe + fd
 
-            let x = tanhf((sc + tone + m) * master * sleep)
+            let x = tanhf((sc + tone + m + br) * master * sleep)
             L[i] = x; R[i] = x
         }
     }
@@ -403,13 +417,14 @@ final class Synth {
 
 /// Standard RBJ biquad filter.
 struct Biquad {
-    enum Kind { case lowpass, highpass }
+    enum Kind { case lowpass, highpass, bandpass }
     var b0: Float = 1, b1: Float = 0, b2: Float = 0, a1: Float = 0, a2: Float = 0, z1: Float = 0, z2: Float = 0
     mutating func set(_ k: Kind, _ f: Float, _ q: Float, _ sr: Float) {
         let w = 2 * Float.pi * min(f, sr * 0.45) / sr, c = cosf(w), al = sinf(w) / (2 * q), a0 = 1 + al
         switch k {
         case .lowpass: b0 = (1 - c) / 2 / a0; b1 = (1 - c) / a0; b2 = b0
         case .highpass: b0 = (1 + c) / 2 / a0; b1 = -(1 + c) / a0; b2 = b0
+        case .bandpass: b0 = al / a0; b1 = 0; b2 = -al / a0
         }
         a1 = -2 * c / a0; a2 = (1 - al) / a0
     }
