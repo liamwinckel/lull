@@ -12,6 +12,8 @@ final class LiveSession {
     private var ticker: Task<Void, Never>?
     private var session: (name: String, end: Date)?
     private var inBackground = false
+    private static let cycle: TimeInterval = 4.5         // one stretch or shrink of the lava, in seconds
+    private var cycleStart = Date(), growing = true
     var playing = false { didSet { if playing != oldValue { refresh() } } }
     var palette = LullShared.palette { didSet { if palette != oldValue { push() } } }
 
@@ -40,8 +42,11 @@ final class LiveSession {
     }
 
     private func state() -> SessionActivityAttributes.ContentState {
-        .init(endDate: session?.end, hot: palette.hot, cool: palette.cool, liq: palette.liqBot,
-              t: Date().timeIntervalSince1970, title: session?.name ?? NowPlaying.shared.scapeName, playing: playing)
+        // paused: the lava rests, stretched out
+        let span = playing ? cycleStart...cycleStart.addingTimeInterval(Self.cycle) : Date.distantPast...Date.distantPast.addingTimeInterval(1)
+        return .init(endDate: session?.end, hot: palette.hot, cool: palette.cool, liq: palette.liqBot,
+              t: Date().timeIntervalSince1970, title: session?.name ?? NowPlaying.shared.scapeName, playing: playing,
+              cycleStart: span.lowerBound, cycleEnd: span.upperBound, growing: playing ? growing : true)
     }
 
     private func request() {
@@ -66,9 +71,13 @@ final class LiveSession {
         guard ticker == nil else { return }
         ticker = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard let self else { return }
-                if self.inBackground && self.playing { self.push() }
+                // wait out the rest of this stretch, then turn around (so the motion never breaks)
+                let left = self.cycleStart.addingTimeInterval(Self.cycle).timeIntervalSinceNow
+                try? await Task.sleep(nanoseconds: UInt64(max(0.5, left) * 1_000_000_000))
+                if self.inBackground && self.playing {
+                    self.growing.toggle(); self.cycleStart = Date(); self.push()
+                }
                 if let s = self.session, Date() > s.end.addingTimeInterval(5) { self.session = nil; self.refresh() }
             }
         }

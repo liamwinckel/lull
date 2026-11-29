@@ -50,6 +50,11 @@ struct SessionActivityAttributes: ActivityAttributes {
         var t: Double = 0           // lava clock: blob positions are worked out from this
         var title: String = "Lull"
         var playing: Bool = true
+        // the lava "breath": the system animates a fill across this time span by itself (smooth, no updates
+        // needed in between); the app flips direction at the end of each span
+        var cycleStart: Date = .now
+        var cycleEnd: Date = .now.addingTimeInterval(4)
+        var growing: Bool = true
     }
     var sessionName: String
 }

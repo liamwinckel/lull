@@ -80,9 +80,8 @@ struct LavaField: View {
                 Ellipse().fill(.white).frame(width: w * 0.95 * scale, height: u * 0.45 * scale).position(x: w * 0.5, y: h + u * 0.08)   // the pool at the bottom
                 if topPool { Ellipse().fill(.white).frame(width: w * 0.6, height: u * 0.22).position(x: w * 0.5, y: -u * 0.06) }   // a little at the top
             }
-            .drawingGroup()          // render the blobs at full screen resolution before softening them
-            .blur(radius: u * 0.07)
-            .contrast(7)             // gentler threshold: smooth, anti-aliased edges instead of jagged ones
+            .blur(radius: u * 0.045)
+            .contrast(28)            // a firm threshold: crisp edges (about a point wide), still smooth
             .luminanceToAlpha()
             ZStack {
                 LinearGradient(colors: [Color(hex: p.liqTop), Color(hex: p.liqBot)], startPoint: .top, endPoint: .bottom)
@@ -90,9 +89,19 @@ struct LavaField: View {
                     LinearGradient(colors: [cool, hot], startPoint: .top, endPoint: .bottom)
                         .mask(goo).blur(radius: u * 0.12).opacity(0.55)
                 }
-                LinearGradient(colors: [cool, hot], startPoint: .top, endPoint: .bottom)
-                    .overlay(RadialGradient(colors: [.white.opacity(0.35), .clear], center: .init(x: 0.35, y: 0.3), startRadius: 0, endRadius: u * 0.5))
-                    .mask(goo)
+                ZStack {
+                    LinearGradient(colors: [cool, hot], startPoint: .top, endPoint: .bottom)
+                    // depth: lit from above, darker underneath
+                    LinearGradient(colors: [.white.opacity(0.18), .clear, .black.opacity(0.28)], startPoint: .top, endPoint: .bottom)
+                    // a glossy highlight riding on each blob
+                    ForEach(0..<bl.count, id: \.self) { i in
+                        let d = bl[i].d * u * 1.6 * scale
+                        Ellipse().fill(RadialGradient(colors: [.white.opacity(0.55), .white.opacity(0)], center: .center, startRadius: 0, endRadius: d * 0.22))
+                            .frame(width: d * 0.5, height: d * 0.34)
+                            .position(x: bl[i].x * w - d * 0.14, y: bl[i].y * h - d * 0.2)
+                    }
+                }
+                .mask(goo)
             }
             .animation(.linear(duration: LavaProvider.step), value: t)   // each glide runs straight into the next, so the motion doesn't stop and start
         }
@@ -280,67 +289,47 @@ struct QuickCalmView: View {
 
 // MARK: - Live Activity (Lock Screen + Dynamic Island)
 //
-// The island stays black and the lava lives at its edges: blobs that bulge out of the black and melt
-// back in, so the island itself seems to warp. The app nudges the lava clock every 2 seconds while
-// it plays in the background, and each update glides the blobs on.
+// The island fills with the lamp's lava. Next to the camera the fill stretches and shrinks, so the
+// black around the camera seems to swell and pull back. The stretch is a fill iOS animates by itself,
+// so it stays smooth; the app only turns it around every few seconds.
 
-/// Gooey blobs (no background) at unit-space positions.
-struct Goo: View {
-    struct B { var x: CGFloat; var y: CGFloat; var d: CGFloat }
-    let blobs: [B]
-    let hot: Color, cool: Color
-    var soft: CGFloat = 0.1      // blur, as a fraction of the smaller side
+/// The lava's breath: a fill the system animates smoothly by itself across the state's time span
+/// (growing or shrinking). `towardLeft` flips it so it can stretch toward the camera from either side.
+struct LavaBreath: View {
+    let st: SessionActivityAttributes.ContentState
+    var towardLeft = false
+    var thickness: CGFloat = 1
     var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width, h = geo.size.height, m = min(w, h)
-            let mask = ZStack {
-                Color.black
-                ForEach(0..<blobs.count, id: \.self) { i in
-                    Ellipse().fill(.white)
-                        .frame(width: blobs[i].d * m, height: blobs[i].d * m)
-                        .position(x: blobs[i].x * w, y: blobs[i].y * h)
-                }
-            }
-            .drawingGroup()
-            .blur(radius: m * soft)
-            .contrast(7)
-            .luminanceToAlpha()
-            ZStack {
-                LinearGradient(colors: [cool, hot], startPoint: .top, endPoint: .bottom).mask(mask).blur(radius: m * 0.12).opacity(0.6)
-                LinearGradient(colors: [cool, hot], startPoint: .top, endPoint: .bottom)
-                    .overlay(RadialGradient(colors: [.white.opacity(0.4), .clear], center: .init(x: 0.35, y: 0.3), startRadius: 0, endRadius: m * 0.6))
-                    .mask(mask)
-            }
-        }
+        let hot = Color(hex: st.hot)
+        ProgressView(timerInterval: st.cycleStart...st.cycleEnd, countsDown: !st.growing,
+                     label: { EmptyView() }, currentValueLabel: { EmptyView() })
+            .progressViewStyle(.linear)
+            .tint(hot)
+            .scaleEffect(x: towardLeft ? -1 : 1, y: thickness, anchor: .center)
     }
 }
 
-enum IslandLava {
-    private static func s(_ t: Double, _ p: Double, _ ph: Double) -> CGFloat { CGFloat(sin(2 * .pi * t / p + ph)) }
-    /// lava clinging to the island's edge: `inward` is the side facing the camera (1 = right, 0 = left)
-    static func edge(_ t: Double, inward: CGFloat) -> [Goo.B] {
-        let fx: (CGFloat) -> CGFloat = { inward == 1 ? $0 : 1 - $0 }
-        return [
-            .init(x: fx(1.08), y: 0.5 + 0.08 * s(t, 9, 0), d: 0.95 + 0.12 * s(t, 7, 1)),        // the lava attached to the island
-            .init(x: fx(0.62 + 0.12 * s(t, 11, 2)), y: 0.5 + 0.3 * s(t, 8, 0.5), d: 0.42),        // a blob stretching away and back
-            .init(x: fx(0.4 + 0.1 * s(t, 13, 4)), y: 0.5 + 0.25 * s(t, 10, 3), d: 0.26 + 0.06 * s(t, 6, 2)),
-        ]
-    }
-    /// one blob that slowly changes shape (minimal)
-    static func single(_ t: Double) -> [Goo.B] {
-        [.init(x: 0.5 + 0.08 * s(t, 7, 0), y: 0.5 + 0.08 * s(t, 9, 1), d: 0.7),
-         .init(x: 0.5 - 0.12 * s(t, 7, 0), y: 0.5 - 0.1 * s(t, 9, 1), d: 0.45)]
-    }
-    /// a wide band: lava pooled along the bottom with blobs rising into the black
-    static func band(_ t: Double) -> [Goo.B] {
-        var b: [Goo.B] = [.init(x: 0.5, y: 1.55, d: 3.2)]       // the pool (mostly below the bottom edge)
-        for i in 0..<6 {
-            let fi = Double(i), p = 9 + fi * 2.3
-            let rise = (1 - cos(2 * .pi * t / p + fi * 1.9)) / 2        // 0 at the pool, 1 at the top
-            b.append(.init(x: CGFloat(0.08 + fi * 0.168) + 0.04 * s(t, p * 1.6, fi),
-                           y: 1.0 - 0.75 * CGFloat(rise), d: 0.42 + 0.12 * CGFloat(fi.truncatingRemainder(dividingBy: 3)) / 2))
+/// One side of the compact island, filled with lava. The fill reaches toward the camera and breathes
+/// back and forth, so the black around the camera seems to swell and shrink.
+struct IslandSide: View {
+    let st: SessionActivityAttributes.ContentState
+    let cameraOnRight: Bool
+    var body: some View {
+        let hot = Color(hex: st.hot), cool = Color(hex: st.cool)
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            ZStack(alignment: cameraOnRight ? .leading : .trailing) {
+                // the steady part of the lava, from the island's outer edge
+                Capsule()
+                    .fill(LinearGradient(colors: [cool, hot], startPoint: cameraOnRight ? .leading : .trailing, endPoint: cameraOnRight ? .trailing : .leading))
+                    .frame(width: w * 0.62, height: h)
+                // the part that stretches toward the camera and back
+                LavaBreath(st: st, towardLeft: !cameraOnRight, thickness: h / 4)
+                    .frame(width: w * 0.62)
+                    .offset(x: cameraOnRight ? w * 0.38 : -w * 0.38)
+            }
+            .frame(width: w, height: h)
         }
-        return b
     }
 }
 
@@ -348,18 +337,18 @@ struct SessionLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: SessionActivityAttributes.self) { ctx in
             LockScreenLava(st: ctx.state)
-                .activityBackgroundTint(Color.black.opacity(0.75))
+                .activityBackgroundTint(Color(hex: ctx.state.liq).opacity(0.9))
         } dynamicIsland: { ctx in
             let st = ctx.state, hot = Color(hex: st.hot), cool = Color(hex: st.cool)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Goo(blobs: IslandLava.edge(st.t, inward: 1), hot: hot, cool: cool)
-                        .frame(width: 44, height: 44).animation(.linear(duration: 2), value: st.t)
+                    Circle().fill(RadialGradient(colors: [cool, hot], center: .init(x: 0.35, y: 0.3), startRadius: 0, endRadius: 22))
+                        .frame(width: 40, height: 40).shadow(color: hot.opacity(0.7), radius: 8)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     Button(intent: ToggleSoundIntent()) {
                         Image(systemName: st.playing ? "pause.fill" : "play.fill").font(.title3).foregroundStyle(.white)
-                            .frame(width: 44, height: 44).background(hot.opacity(0.3), in: Circle())
+                            .frame(width: 44, height: 44).background(hot.opacity(0.35), in: Circle())
                     }.buttonStyle(.plain)
                 }
                 DynamicIslandExpandedRegion(.center) {
@@ -373,23 +362,23 @@ struct SessionLiveActivity: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    Goo(blobs: IslandLava.band(st.t), hot: hot, cool: cool, soft: 0.14)
-                        .frame(height: 46).animation(.linear(duration: 2), value: st.t)
+                    ZStack {
+                        Capsule().fill(LinearGradient(colors: [cool, hot], startPoint: .leading, endPoint: .trailing)).opacity(0.3)
+                        LavaBreath(st: st, thickness: 3.5)
+                    }
+                    .frame(height: 14).padding(.horizontal, 6)
                 }
             } compactLeading: {
-                Goo(blobs: IslandLava.edge(st.t, inward: 1), hot: hot, cool: cool)
-                    .frame(width: 26, height: 26).animation(.linear(duration: 2), value: st.t)
+                IslandSide(st: st, cameraOnRight: true).frame(width: 34, height: 22)
             } compactTrailing: {
                 if let end = st.endDate {
                     Text(timerInterval: Date.now...max(end, Date.now), countsDown: true)
-                        .monospacedDigit().font(.caption2).foregroundStyle(cool).frame(width: 40)
+                        .monospacedDigit().font(.caption2.weight(.semibold)).foregroundStyle(cool).frame(width: 40)
                 } else {
-                    Goo(blobs: IslandLava.edge(st.t + 3.7, inward: 0), hot: hot, cool: cool)
-                        .frame(width: 26, height: 26).animation(.linear(duration: 2), value: st.t)
+                    IslandSide(st: st, cameraOnRight: false).frame(width: 34, height: 22)
                 }
             } minimal: {
-                Goo(blobs: IslandLava.single(st.t), hot: hot, cool: cool)
-                    .frame(width: 22, height: 22).animation(.linear(duration: 2), value: st.t)
+                Circle().fill(RadialGradient(colors: [cool, hot], center: .init(x: 0.35, y: 0.3), startRadius: 0, endRadius: 12))
             }
             .keylineTint(hot)
         }
@@ -400,17 +389,16 @@ struct LockScreenLava: View {
     let st: SessionActivityAttributes.ContentState
     var body: some View {
         let hot = Color(hex: st.hot), cool = Color(hex: st.cool)
-        ZStack(alignment: .leading) {
-            Goo(blobs: IslandLava.band(st.t), hot: hot, cool: cool, soft: 0.14)
-                .opacity(0.9)
-                .animation(.linear(duration: 2), value: st.t)
+        VStack(spacing: 10) {
             HStack(spacing: 12) {
+                Circle().fill(RadialGradient(colors: [cool, hot], center: .init(x: 0.35, y: 0.3), startRadius: 0, endRadius: 20))
+                    .frame(width: 36, height: 36).shadow(color: hot.opacity(0.7), radius: 8)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(st.title).font(.headline).foregroundStyle(.white)
                     if let end = st.endDate {
                         Text(timerInterval: Date.now...max(end, Date.now), countsDown: true).font(.subheadline.monospacedDigit()).foregroundStyle(.white.opacity(0.8))
                     } else {
-                        Text("Lull is playing").font(.subheadline).foregroundStyle(.white.opacity(0.7))
+                        Text(st.playing ? "Lull is playing" : "Paused").font(.subheadline).foregroundStyle(.white.opacity(0.7))
                     }
                 }
                 Spacer()
@@ -419,8 +407,11 @@ struct LockScreenLava: View {
                         .frame(width: 44, height: 44).background(.white.opacity(0.15), in: Circle())
                 }.buttonStyle(.plain)
             }
-            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 30)
+            ZStack {
+                Capsule().fill(LinearGradient(colors: [cool, hot], startPoint: .leading, endPoint: .trailing)).opacity(0.3)
+                LavaBreath(st: st, thickness: 2.5)
+            }.frame(height: 10)
         }
-        .frame(height: 96)
+        .padding(16)
     }
 }
