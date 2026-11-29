@@ -38,8 +38,7 @@ struct PaletteProvider: TimelineProvider {
 /// Where every blob is at a moment in time (positions and sizes as fractions of the space).
 enum LavaMotion {
     struct Blob { let x: CGFloat, y: CGFloat, d: CGFloat }
-    static let count = 6
-    static func blobs(at t: Double) -> [Blob] {
+    static func blobs(at t: Double, count: Int) -> [Blob] {
         (0..<count).map { i in
             let fi = Double(i)
             let period = 70 + fi * 13.0                   // seconds for one rise and fall
@@ -59,23 +58,27 @@ struct LavaField: View {
     let p: LullShared.Palette
     let t: Double
     var glow = true
+    var count = 6          // how many blobs are wandering
+    var scale: CGFloat = 1 // blob size
+    var topPool = true
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height, u = min(w, h * 0.55)
             let hot = Color(hex: p.hot), cool = Color(hex: p.cool)
-            let bl = LavaMotion.blobs(at: t)
+            let bl = LavaMotion.blobs(at: t, count: count)
             // white blobs on black, blurred, then contrast pulls them back into sharp, merging shapes
             let goo = ZStack {
                 Color.black
                 ForEach(0..<bl.count, id: \.self) { i in
-                    Circle().fill(.white).frame(width: bl[i].d * u * 1.6, height: bl[i].d * u * 1.6)
+                    Circle().fill(.white).frame(width: bl[i].d * u * 1.6 * scale, height: bl[i].d * u * 1.6 * scale)
                         .position(x: bl[i].x * w, y: bl[i].y * h)
                 }
-                Ellipse().fill(.white).frame(width: w * 0.95, height: u * 0.45).position(x: w * 0.5, y: h + u * 0.08)   // the pool at the bottom
-                Ellipse().fill(.white).frame(width: w * 0.6, height: u * 0.22).position(x: w * 0.5, y: -u * 0.06)       // a little at the top
+                Ellipse().fill(.white).frame(width: w * 0.95 * scale, height: u * 0.45 * scale).position(x: w * 0.5, y: h + u * 0.08)   // the pool at the bottom
+                if topPool { Ellipse().fill(.white).frame(width: w * 0.6, height: u * 0.22).position(x: w * 0.5, y: -u * 0.06) }   // a little at the top
             }
+            .drawingGroup()          // render the blobs at full screen resolution before softening them
             .blur(radius: u * 0.07)
-            .contrast(18)
+            .contrast(7)             // gentler threshold: smooth, anti-aliased edges instead of jagged ones
             .luminanceToAlpha()
             ZStack {
                 LinearGradient(colors: [Color(hex: p.liqTop), Color(hex: p.liqBot)], startPoint: .top, endPoint: .bottom)
@@ -87,7 +90,7 @@ struct LavaField: View {
                     .overlay(RadialGradient(colors: [.white.opacity(0.35), .clear], center: .init(x: 0.35, y: 0.3), startRadius: 0, endRadius: u * 0.5))
                     .mask(goo)
             }
-            .animation(.smooth(duration: 2), value: t)
+            .animation(.linear(duration: LavaProvider.step), value: t)   // each glide runs straight into the next, so the motion doesn't stop and start
         }
     }
 }
@@ -111,7 +114,7 @@ struct MiniLamp: View {
                         .frame(width: lw * 0.42, height: h * 0.14)
                     // glass with moving lava
                     ZStack {
-                        LavaField(p: p, t: t, glow: false)
+                        LavaField(p: p, t: t, glow: false, count: 5)
                         Trapezoid(topRatio: 0.62, flip: true).stroke(.white.opacity(0.18), lineWidth: 1)
                     }
                     .clipShape(Trapezoid(topRatio: 0.62, flip: true))
@@ -165,7 +168,7 @@ struct LavaEntry: TimelineEntry {
 }
 
 struct LavaProvider: AppIntentTimelineProvider {
-    static let step: TimeInterval = 3, frames = 200     // a new frame every 3 s, for 10 minutes, then iOS refreshes it
+    static let step: TimeInterval = 2, frames = 300     // a new frame every 2 s, for 10 minutes, then iOS refreshes it
     func placeholder(in context: Context) -> LavaEntry { LavaEntry(date: .now, palette: .init(), style: .lava, buttons: false) }
     func snapshot(for c: LampWidgetIntent, in context: Context) async -> LavaEntry {
         LavaEntry(date: .now, palette: LullShared.palette, style: c.style, buttons: c.buttons)
@@ -203,7 +206,7 @@ struct LampWidgetView: View {
         let showButtons = entry.buttons && family != .systemSmall
         ZStack(alignment: .bottomLeading) {
             if entry.style == .lava {
-                LavaField(p: entry.palette, t: t)
+                LavaField(p: entry.palette, t: t, count: 4, scale: 0.8, topPool: false)   // calmer: fewer, smaller blobs
                 if showButtons { buttons(vertical: false).padding(12) }
             } else if showButtons && family == .systemMedium {
                 HStack(spacing: 14) {
