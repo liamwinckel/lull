@@ -49,6 +49,12 @@ final class LullAudio {
 
     // MARK: settings from the lamp
     private var lastVolume: Float = 0.8
+    /// The app is being quit: stop the sound now and hand the audio back to the system.
+    func shutdown() {
+        on = false; synth.masterT = 0
+        engine.stop(); running = false; timer?.cancel(); timer = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
     /// Play / pause from outside the lamp (the Live Activity button, or the sleep timer running out).
     /// The web lamp can be asleep in the background, so the sound is switched right here, natively.
     func setPlaying(_ v: Bool) {

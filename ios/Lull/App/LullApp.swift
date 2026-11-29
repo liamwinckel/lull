@@ -25,11 +25,17 @@ struct LullApp: App {
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        LiveSession.endAll(wait: false)      // nothing left over from a run that was quit or crashed
         LullAudio.shared.configureSession()
         NowPlaying.shared.setUpRemoteCommands()
         // play / pause from the lava Live Activity
         LullShared.toggleSound = { LullAudio.shared.setPlaying(!NowPlaying.shared.playing) }
         return true
+    }
+    // swiped away in the app switcher: stop the sound and take the lava out of the Dynamic Island too
+    func applicationWillTerminate(_ application: UIApplication) {
+        MainActor.assumeIsolated { LullAudio.shared.shutdown() }
+        LiveSession.endAll(wait: true)
     }
     // tapping the bedtime reminder opens straight into the sleep session
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {

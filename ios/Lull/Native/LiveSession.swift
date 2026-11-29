@@ -27,6 +27,17 @@ final class LiveSession {
         }
     }
 
+    /// End every lava Live Activity right away, including any left over from an earlier run.
+    /// `wait` blocks briefly so it finishes before the app is gone (used when the app is quit).
+    nonisolated static func endAll(wait: Bool) {
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            for a in Activity<SessionActivityAttributes>.activities { await a.end(nil, dismissalPolicy: .immediate) }
+            done.signal()
+        }
+        if wait { _ = done.wait(timeout: .now() + 2) }
+    }
+
     func start(name: String, end: Date) { session = (name, end); refresh(force: true) }
     func end() { session = nil; refresh() }
 
