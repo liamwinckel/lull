@@ -57,8 +57,67 @@ enum LavaMotion {
     }
 }
 
-/// The lava itself: soft blobs that melt into each other (and into the pools at the top and bottom).
+/// Lava as true vector outlines (metaballs): each blob adds to a smooth field, and the outline is traced
+/// where that field crosses a threshold. Blobs that come close grow real necks and melt together, and
+/// because it's a vector path it stays razor-sharp at any size (no blur tricks, nothing pixelated).
+struct Metaballs: Shape {
+    struct Ball { var x: CGFloat; var y: CGFloat; var r: CGFloat }    // in points
+    var balls: [Ball]
+    var cell: CGFloat = 2.5                                             // tracing grid, in points
+
+    func path(in rect: CGRect) -> Path {
+        let cols = max(2, Int(rect.width / cell)), rows = max(2, Int(rect.height / cell))
+        let dx = rect.width / CGFloat(cols), dy = rect.height / CGFloat(rows)
+        // the field at every grid point
+        var f = [CGFloat](repeating: 0, count: (cols + 1) * (rows + 1))
+        for j in 0...rows {
+            let y = rect.minY + CGFloat(j) * dy
+            for i in 0...cols {
+                let x = rect.minX + CGFloat(i) * dx
+                var v: CGFloat = 0
+                for b in balls { let ex = x - b.x, ey = y - b.y; v += b.r * b.r / max(ex * ex + ey * ey, 0.0001) }
+                f[j * (cols + 1) + i] = v
+            }
+        }
+        // marching squares: each cell adds the part of itself that's inside, all in one path (no seams)
+        var p = Path()
+        for j in 0..<rows {
+            for i in 0..<cols {
+                let x0 = rect.minX + CGFloat(i) * dx, y0 = rect.minY + CGFloat(j) * dy
+                let c: [(CGPoint, CGFloat)] = [
+                    (CGPoint(x: x0, y: y0), f[j * (cols + 1) + i]),
+                    (CGPoint(x: x0 + dx, y: y0), f[j * (cols + 1) + i + 1]),
+                    (CGPoint(x: x0 + dx, y: y0 + dy), f[(j + 1) * (cols + 1) + i + 1]),
+                    (CGPoint(x: x0, y: y0 + dy), f[(j + 1) * (cols + 1) + i]),
+                ]
+                let inside = c.map { $0.1 >= 1 }
+                if !inside.contains(true) { continue }
+                var pts: [CGPoint] = []
+                for k in 0..<4 {
+                    let (pa, va) = c[k], (pb, vb) = c[(k + 1) % 4]
+                    if inside[k] { pts.append(pa) }
+                    if inside[k] != inside[(k + 1) % 4] {
+                        let t = (1 - va) / (vb - va)
+                        pts.append(CGPoint(x: pa.x + (pb.x - pa.x) * t, y: pa.y + (pb.y - pa.y) * t))
+                    }
+                }
+                if pts.count >= 3 { p.addLines(pts); p.closeSubpath() }
+            }
+        }
+        return p
+    }
+}
+
+/// The lava itself: crisp, glossy blobs that melt into each other and into the pool at the bottom.
 struct LavaField: View {
+    static func balls(_ bl: [LavaMotion.Blob], w: CGFloat, h: CGFloat, u: CGFloat, scale: CGFloat, topPool: Bool) -> [Metaballs.Ball] {
+        var out: [Metaballs.Ball] = []
+        for b in bl { out.append(.init(x: b.x * w, y: b.y * h, r: b.d * u * 0.62 * scale)) }
+        // the pool along the bottom (and a little at the top): a row of big, mostly hidden blobs
+        for k in 0..<4 { out.append(.init(x: w * (0.12 + 0.25 * CGFloat(k)), y: h + u * 0.16, r: u * 0.3 * scale)) }
+        if topPool { for k in 0..<3 { out.append(.init(x: w * (0.25 + 0.25 * CGFloat(k)), y: -u * 0.12, r: u * 0.17)) } }
+        return out
+    }
     let p: LullShared.Palette
     let t: Double
     var glow = true
@@ -70,40 +129,32 @@ struct LavaField: View {
             let w = geo.size.width, h = geo.size.height, u = min(w, h * 0.55)
             let hot = Color(hex: p.hot), cool = Color(hex: p.cool)
             let bl = LavaMotion.blobs(at: t, count: count)
-            // white blobs on black, blurred, then contrast pulls them back into sharp, merging shapes
-            let goo = ZStack {
-                Color.black
-                ForEach(0..<bl.count, id: \.self) { i in
-                    Circle().fill(.white).frame(width: bl[i].d * u * 1.6 * scale, height: bl[i].d * u * 1.6 * scale)
-                        .position(x: bl[i].x * w, y: bl[i].y * h)
-                }
-                Ellipse().fill(.white).frame(width: w * 0.95 * scale, height: u * 0.45 * scale).position(x: w * 0.5, y: h + u * 0.08)   // the pool at the bottom
-                if topPool { Ellipse().fill(.white).frame(width: w * 0.6, height: u * 0.22).position(x: w * 0.5, y: -u * 0.06) }   // a little at the top
-            }
-            .blur(radius: u * 0.045)
-            .contrast(28)            // a firm threshold: crisp edges (about a point wide), still smooth
-            .luminanceToAlpha()
+            let shape = Metaballs(balls: Self.balls(bl, w: w, h: h, u: u, scale: scale, topPool: topPool))
             ZStack {
                 LinearGradient(colors: [Color(hex: p.liqTop), Color(hex: p.liqBot)], startPoint: .top, endPoint: .bottom)
                 if glow {
-                    LinearGradient(colors: [cool, hot], startPoint: .top, endPoint: .bottom)
-                        .mask(goo).blur(radius: u * 0.12).opacity(0.55)
+                    shape.fill(hot).blur(radius: u * 0.12).opacity(0.45)
                 }
                 ZStack {
                     LinearGradient(colors: [cool, hot], startPoint: .top, endPoint: .bottom)
                     // depth: lit from above, darker underneath
-                    LinearGradient(colors: [.white.opacity(0.18), .clear, .black.opacity(0.28)], startPoint: .top, endPoint: .bottom)
+                    LinearGradient(colors: [.white.opacity(0.16), .clear, .black.opacity(0.26)], startPoint: .top, endPoint: .bottom)
                     // a glossy highlight riding on each blob
                     ForEach(0..<bl.count, id: \.self) { i in
-                        let d = bl[i].d * u * 1.6 * scale
-                        Ellipse().fill(RadialGradient(colors: [.white.opacity(0.55), .white.opacity(0)], center: .center, startRadius: 0, endRadius: d * 0.22))
-                            .frame(width: d * 0.5, height: d * 0.34)
-                            .position(x: bl[i].x * w - d * 0.14, y: bl[i].y * h - d * 0.2)
+                        let d = bl[i].d * u * 1.24 * scale
+                        Ellipse().fill(RadialGradient(colors: [.white.opacity(0.5), .white.opacity(0)], center: .center, startRadius: 0, endRadius: d * 0.24))
+                            .frame(width: d * 0.52, height: d * 0.36)
+                            .position(x: bl[i].x * w - d * 0.13, y: bl[i].y * h - d * 0.19)
                     }
                 }
-                .mask(goo)
+                .clipShape(shape)
+                // a fine rim of light around the edge of the wax
+                shape.stroke(cool.opacity(0.35), lineWidth: 0.6)
             }
-            .animation(.linear(duration: LavaProvider.step), value: t)   // each glide runs straight into the next, so the motion doesn't stop and start
+            // each new frame melts into the next (outlines can't glide, so they cross-fade)
+            .id(Int(t))
+            .transition(.opacity)
+            .animation(.easeInOut(duration: 1.6), value: Int(t))
         }
     }
 }
@@ -310,39 +361,36 @@ struct LavaBreath: View {
     }
 }
 
-/// Idea A, "Meniscus": one side of the compact island, filled with lava out to the island's rounded end.
-/// At the edge nearest the camera, the island's black pushes soft lobes into the lava and draws them back
-/// (one reaching while the other retreats), like a bubble moving through the lamp. The lobes are fills
-/// iOS animates by itself, so the motion is smooth.
+/// Idea A, "Meniscus": one side of the compact island, filled with lava right out to the island's edge.
+/// Where it meets the black middle, the black is drawn as soft, sharp-edged lobes (vector metaballs) that
+/// reach into the lava and pull back each time the lava breathes, melting from one shape to the next.
 struct IslandSide: View {
     let st: SessionActivityAttributes.ContentState
     let cameraOnRight: Bool
+    static func lobes(w: CGFloat, h: CGFloat, cameraOnRight: Bool, k: CGFloat, v: CGFloat) -> [Metaballs.Ball] {
+        let inner: CGFloat = cameraOnRight ? w : 0, into: CGFloat = cameraOnRight ? -1 : 1
+        return [
+            .init(x: inner + into * h * 0.05, y: h * 0.5, r: h * 0.5),                                        // the black middle's edge
+            .init(x: inner + into * h * (0.55 + 0.3 * k), y: h * (0.3 + 0.08 * v), r: h * (0.2 + 0.08 * k)),     // a lobe reaching in
+            .init(x: inner + into * h * (0.5 + 0.3 * (1 - k)), y: h * (0.74 - 0.06 * v), r: h * (0.17 + 0.07 * (1 - k))),
+            .init(x: inner + into * h * (1.05 + 0.25 * k), y: h * (0.52 + 0.12 * v), r: h * 0.08),             // a little bubble breaking free
+        ]
+    }
     var body: some View {
         let hot = Color(hex: st.hot), cool = Color(hex: st.cool)
         GeometryReader { g in
             let w = g.size.width, h = g.size.height
-            let inner: CGFloat = cameraOnRight ? w : 0                    // the edge that meets the black middle
-            let into: CGFloat = cameraOnRight ? -1 : 1                    // direction from that edge into the lava
+            let k: CGFloat = st.growing ? 1 : 0                     // flips every few seconds while playing
+            let v = CGFloat(sin(st.cycleStart.timeIntervalSince1970 * 0.7))
             ZStack {
-                // the lava, with a little top light so it reads as glossy wax rather than a flat colour
                 LinearGradient(colors: [cool, hot], startPoint: cameraOnRight ? .leading : .trailing, endPoint: cameraOnRight ? .trailing : .leading)
-                LinearGradient(colors: [.white.opacity(0.22), .clear, .black.opacity(0.18)], startPoint: .top, endPoint: .bottom)
-                // the black middle's soft, rounded edge (it bulges slightly into the lava, top and bottom)
-                ZStack {
-                    Circle().frame(width: h * 0.95, height: h * 0.95).position(x: inner, y: h * 0.5)
-                    Circle().frame(width: h * 0.55, height: h * 0.55).position(x: inner + into * h * 0.42, y: h * 0.18)
-                    Circle().frame(width: h * 0.45, height: h * 0.45).position(x: inner + into * h * 0.38, y: h * 0.86)
-                }
-                .foregroundStyle(.black)
-                .blur(radius: h * 0.06)
-                // two lobes of black that push out into the lava and pull back, out of step with each other
-                LavaBreath(st: st, towardLeft: cameraOnRight, thickness: h / 6.5, color: .black)
-                    .frame(width: w * 0.7).position(x: inner + into * w * 0.35, y: h * 0.4)
-                LavaBreath(st: st, towardLeft: cameraOnRight, thickness: h / 9, opposite: true, color: .black)
-                    .frame(width: w * 0.55).position(x: inner + into * w * 0.275, y: h * 0.72)
+                LinearGradient(colors: [.white.opacity(0.28), .clear, .black.opacity(0.2)], startPoint: .top, endPoint: .bottom)
+                Metaballs(balls: Self.lobes(w: w, h: h, cameraOnRight: cameraOnRight, k: k, v: v), cell: 1)
+                    .fill(.black)
+                    .id(st.cycleStart)
+                    .transition(.opacity)
             }
-            .frame(width: w, height: h)
-            .clipShape(RoundedRectangle(cornerRadius: h / 2))             // follows the island's rounded end
+            .animation(.easeInOut(duration: 1.8), value: st.cycleStart)
         }
     }
 }
@@ -383,13 +431,13 @@ struct SessionLiveActivity: Widget {
                     .frame(height: 14).padding(.horizontal, 6)
                 }
             } compactLeading: {
-                IslandSide(st: st, cameraOnRight: true).frame(width: 40, height: 26)
+                IslandSide(st: st, cameraOnRight: true).frame(width: 52).frame(maxHeight: .infinity)
             } compactTrailing: {
                 if let end = st.endDate {
                     Text(timerInterval: Date.now...max(end, Date.now), countsDown: true)
                         .monospacedDigit().font(.caption2.weight(.semibold)).foregroundStyle(cool).frame(width: 40)
                 } else {
-                    IslandSide(st: st, cameraOnRight: false).frame(width: 40, height: 26)
+                    IslandSide(st: st, cameraOnRight: false).frame(width: 52).frame(maxHeight: .infinity)
                 }
             } minimal: {
                 ZStack {
@@ -399,6 +447,8 @@ struct SessionLiveActivity: Widget {
                 }
             }
             .keylineTint(hot)
+            .contentMargins(.all, 0, for: .compactLeading)     // let the lava run right to the island's edge
+            .contentMargins(.all, 0, for: .compactTrailing)
         }
     }
 }

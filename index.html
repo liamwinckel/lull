@@ -1221,7 +1221,8 @@ function resize() {
 /* ---------- blobs & lava amount ---------- */
 let blobs = [];
 const targetCount = () => Math.max(1, Math.round(2 + amount * 11));   // same in both views, so switching keeps the same blobs
-const targetArea = () => { const [a, b] = RANGE(); return targetCount() * u * u * (a * a + a * b + b * b) / 3; };
+// the lamp's glass is narrower than the screen, so it gets a little less wax to keep it airy
+const targetArea = () => { const [a, b] = RANGE(); return targetCount() * u * u * (a * a + a * b + b * b) / 3 * (lampGeo ? 0.82 : 1); };
 function mk(x, y, r, heat) { const b = { x, y, vx: 0, vy: 0, r, tr: r, heat, seed: Math.random() * 1000, noMerge: 0, dying: null }; return b; }
 const randR = () => { const [a, b] = RANGE(); return u * (a + Math.random() * (b - a)); };
 function seedBlobs() {
@@ -3250,7 +3251,7 @@ document.addEventListener("dblclick", e => e.preventDefault());
 function heal() {
   appEl.style.display = "none"; void appEl.offsetHeight; appEl.style.display = "";
   resize();
-  $("#ver").textContent = `Lull v68 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
+  $("#ver").textContent = `Lull v69 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
 }
 let wakeLock = null;
 async function keepAwake() { try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} }
