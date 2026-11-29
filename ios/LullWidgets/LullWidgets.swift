@@ -154,18 +154,20 @@ struct LavaField: View {
         return out
     }
     struct Neck { var x: CGFloat; var y: CGFloat; var len: CGFloat; var thick: CGFloat; var angle: Double }
-    /// A bridge for every pair of blobs (and blob to pool): thick when they overlap, thinning to a thread as
-    /// they pull apart, gone once they're clear. Every pair always has one, so its size can glide.
+    /// Where two blobs touch, a filler blob sits in the crease between them so they read as one melted
+    /// shape (a smooth waist, no crack). It only exists while they're touching and grows or shrinks
+    /// quickly, so nothing lingers as a ghostly limb. Round, so it can't spin or flip as it glides.
     static func necks(_ b: [Metaballs.Ball], wandering: Int) -> [Neck] {
         var out: [Neck] = []
         for i in 0..<wandering {
             for j in (i + 1)..<b.count {
                 let p = b[i], q = b[j], dx = q.x - p.x, dy = q.y - p.y, d = max(0.001, (dx * dx + dy * dy).squareRoot())
                 let rmin = min(p.r, q.r), gap = d - (p.r + q.r)
-                let f = max(0, min(1, (0.7 * rmin - gap) / (1.2 * rmin)))
-                var ang = atan2(Double(dy), Double(dx)) * 180 / .pi
-                if ang < 0 { ang += 180 }; if ang >= 180 { ang -= 180 }      // a capsule looks the same both ways round
-                out.append(Neck(x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, len: d, thick: rmin * 1.05 * CGFloat(pow(f, 0.8)), angle: ang))
+                // full size while overlapping, gone by the time there's a small gap between them
+                let f = max(0, min(1, (0.12 * rmin - gap) / (0.35 * rmin)))
+                // the crease: where the two surfaces meet along the line between their centres
+                let k = (p.r + gap / 2) / d
+                out.append(Neck(x: p.x + dx * k, y: p.y + dy * k, len: 0, thick: rmin * 0.95 * CGFloat(f), angle: 0))
             }
         }
         return out
@@ -190,8 +192,7 @@ struct LavaField: View {
                 }
                 // the necks between blobs that are touching or just pulling apart (always present, so they glide)
                 ForEach(0..<necks.count, id: \.self) { i in
-                    Capsule().frame(width: necks[i].len, height: necks[i].thick)
-                        .rotationEffect(.degrees(necks[i].angle))
+                    Circle().frame(width: necks[i].thick, height: necks[i].thick)
                         .position(x: necks[i].x, y: necks[i].y)
                 }
             }
