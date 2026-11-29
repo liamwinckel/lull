@@ -50,7 +50,7 @@ enum LavaMotion {
             let a = 2 * .pi * t / c.period + ph
             // mostly a steady glide (triangle wave) with a little sine for softness
             let rise = 0.75 * (2 / Double.pi * asin(sin(a))) + 0.25 * sin(a)
-            let y = 0.5 - 0.37 * rise
+            let y = 0.5 - 0.41 * rise
             let x = 0.5 + c.lane + 0.09 * sin(2 * .pi * t / (c.period * 1.6) + ph * 2)
             let d = c.d * (1 + 0.08 * sin(2 * .pi * t / 13 + ph))
             return Blob(x: x, y: y, d: d)
@@ -149,9 +149,21 @@ struct LavaField: View {
     static func balls(_ bl: [LavaMotion.Blob], w: CGFloat, h: CGFloat, u: CGFloat, scale: CGFloat, topPool: Bool) -> [Metaballs.Ball] {
         var out: [Metaballs.Ball] = []
         for b in bl { out.append(.init(x: b.x * w, y: b.y * h, r: b.d * u * 0.62 * scale)) }
-        for k in 0..<4 { out.append(.init(x: w * (0.12 + 0.25 * CGFloat(k)), y: h + u * 0.16, r: u * 0.3 * scale)) }
-        if topPool { for k in 0..<3 { out.append(.init(x: w * (0.25 + 0.25 * CGFloat(k)), y: -u * 0.12, r: u * 0.17)) } }
+        // only wandering blobs: no fixed pools along the top or bottom
         return out
+    }
+    struct Bubble { let id: Int; let x: CGFloat; let y: CGFloat; let r: CGFloat }
+    /// A handful of small bubbles, each rising at its own pace with a gentle side-to-side wobble.
+    static func bubbles(at t: Double, w: CGFloat, h: CGFloat, u: CGFloat) -> [Bubble] {
+        let cast: [(period: Double, x: Double, r: Double)] = [(17, 0.18, 0.022), (23, 0.72, 0.016), (13, 0.42, 0.012),
+                                                              (29, 0.88, 0.026), (19, 0.6, 0.014), (26, 0.3, 0.018)]
+        return cast.enumerated().map { i, c in
+            let pos = t / c.period + Double(i) * 0.37
+            let trip = Int(pos.rounded(.down)), f = pos - Double(trip)        // 0 at the bottom … 1 past the top
+            let y = 1.06 - f * 1.14
+            let x = c.x + 0.025 * sin(t * 2 * .pi / 5.5 + Double(i) * 2.1)
+            return Bubble(id: i * 100_000 + trip, x: CGFloat(x) * w, y: CGFloat(y) * h, r: max(1.2, CGFloat(c.r) * u))
+        }
     }
     struct Neck { var x: CGFloat; var y: CGFloat; var len: CGFloat; var thick: CGFloat; var angle: Double }
     /// Where two blobs touch, a filler blob sits in the crease between them so they read as one melted
@@ -222,6 +234,15 @@ struct LavaField: View {
                     }
                 }
                 .mask(wax)
+                // little bubbles drifting up through the liquid. Each trip is its own view, so when one leaves
+                // the top a fresh one starts below the bottom (nothing ever slides back down)
+                ForEach(Self.bubbles(at: t, w: w, h: h, u: u), id: \.id) { b in
+                    Circle().strokeBorder(.white.opacity(0.4), lineWidth: 0.7)
+                        .background(Circle().fill(RadialGradient(colors: [.white.opacity(0.35), .white.opacity(0.04)], center: UnitPoint(x: 0.35, y: 0.3), startRadius: 0, endRadius: b.r)))
+                        .frame(width: b.r * 2, height: b.r * 2)
+                        .position(x: b.x, y: b.y)
+                        .transition(.identity)
+                }
             }
             .animation(.linear(duration: LavaProvider.step), value: t)   // each glide runs straight into the next
         }
