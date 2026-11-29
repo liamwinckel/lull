@@ -13,7 +13,10 @@ final class LullAudio {
     private var node: AVAudioSourceNode?
     private let synth: Synth
     private var timer: DispatchSourceTimer?
-    private var running = false
+    private var running = false, starting = false
+    /// Starting the audio hardware can take a moment, so it happens here instead of on the main thread
+    /// (keeps the lamp from stuttering at launch).
+    private let audioQ = DispatchQueue(label: "lull.audio", qos: .userInitiated)
     var onNote: ((Double) -> Void)?
 
     private var on = false, music = "off", musicVol: Float = 0.55
@@ -35,7 +38,7 @@ final class LullAudio {
     }
 
     func configureSession() {
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
+        audioQ.async { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: []) }
     }
 
     // MARK: settings from the lamp
@@ -101,7 +104,7 @@ final class LullAudio {
 
     // MARK: engine
     private func startEngine() {
-        if running { return }
+        if running || starting { return }
         let s = synth
         let fmt = AVAudioFormat(standardFormatWithSampleRate: Double(s.sr), channels: 2)!
         if node == nil {
@@ -110,13 +113,24 @@ final class LullAudio {
             engine.connect(n, to: engine.mainMixerNode, format: fmt)
             node = n
         }
-        do {
-            try AVAudioSession.sharedInstance().setActive(true)
-            engine.prepare()
-            try engine.start()
-            running = true
-            startTimer()
-        } catch { running = false }
+        starting = true
+        let eng = engine
+        audioQ.async { [weak self] in
+            var ok = true
+            do {
+                try AVAudioSession.sharedInstance().setActive(true)
+                eng.prepare()
+                try eng.start()
+            } catch { ok = false }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.starting = false
+                    self.running = ok
+                    if ok { self.startTimer() }
+                }
+            }
+        }
     }
     private var stopWork: DispatchWorkItem?
     /// built outside the main actor: this block runs on the real-time audio thread
@@ -142,7 +156,7 @@ final class LullAudio {
     }
     private func restartIfNeeded() {
         guard on else { return }
-        running = false
+        running = false; starting = false
         startEngine()
     }
 
