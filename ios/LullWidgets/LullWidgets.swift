@@ -176,6 +176,7 @@ struct LavaField: View {
     var count = 7          // how many blobs are wandering
     var scale: CGFloat = 1 // blob size
     var topPool = true
+    var liquid = true      // false: the blobs float on the glass background, no liquid behind them
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height, u = min(w, h * 0.55)
@@ -195,7 +196,7 @@ struct LavaField: View {
                 }
             }
             ZStack {
-                LinearGradient(colors: [Color(hex: p.liqTop), Color(hex: p.liqBot)], startPoint: .top, endPoint: .bottom)
+                if liquid { LinearGradient(colors: [Color(hex: p.liqTop), Color(hex: p.liqBot)], startPoint: .top, endPoint: .bottom) }
                 if glow { hot.mask(wax).blur(radius: u * 0.12).opacity(0.45) }
                 ZStack {
                     LinearGradient(colors: [cool, hot], startPoint: .top, endPoint: .bottom)
@@ -217,32 +218,80 @@ struct LavaField: View {
 
 // MARK: - drawing a little lava lamp
 
+/// Polished chrome: dark edges, a bright band and a soft second sheen, like a turned metal cylinder.
+let chrome = LinearGradient(stops: [
+    .init(color: Color(white: 0.09), location: 0), .init(color: Color(white: 0.36), location: 0.12),
+    .init(color: Color(white: 0.9), location: 0.26), .init(color: Color(white: 0.42), location: 0.38),
+    .init(color: Color(white: 0.16), location: 0.62), .init(color: Color(white: 0.55), location: 0.82),
+    .init(color: Color(white: 0.12), location: 1),
+], startPoint: .leading, endPoint: .trailing)
+
+/// One metal part of the lamp, with real-feeling finish: chrome, top light and bottom shade, a narrow
+/// specular streak, the lava's warm reflection along one edge, and a crisp dark outline.
+struct MetalPart<S: Shape>: View {
+    let shape: S
+    let hot: Color
+    var body: some View {
+        ZStack {
+            shape.fill(chrome)
+            shape.fill(LinearGradient(colors: [.white.opacity(0.22), .clear, .black.opacity(0.35)], startPoint: .top, endPoint: .bottom))
+            shape.fill(LinearGradient(stops: [.init(color: .clear, location: 0.2), .init(color: .white.opacity(0.55), location: 0.27),
+                                              .init(color: .clear, location: 0.33), .init(color: .clear, location: 0.78),
+                                              .init(color: hot.opacity(0.35), location: 0.92), .init(color: .clear, location: 1)],
+                                      startPoint: .leading, endPoint: .trailing))
+            shape.stroke(.black.opacity(0.55), lineWidth: 0.6)
+        }
+    }
+}
+
+/// A gently flared base (curved sides, like the classic lamp).
+struct Flare: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path(); let top = r.width * 0.56, inset = (r.width - top) / 2
+        p.move(to: CGPoint(x: r.minX + inset, y: r.minY)); p.addLine(to: CGPoint(x: r.maxX - inset, y: r.minY))
+        p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.maxY), control: CGPoint(x: r.maxX - inset * 0.9, y: r.minY + r.height * 0.7))
+        p.addLine(to: CGPoint(x: r.minX, y: r.maxY))
+        p.addQuadCurve(to: CGPoint(x: r.minX + inset, y: r.minY), control: CGPoint(x: r.minX + inset * 0.9, y: r.minY + r.height * 0.7))
+        p.closeSubpath(); return p
+    }
+}
+
 struct MiniLamp: View {
     let p: LullShared.Palette
     let t: Double
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height
-            let hot = Color(hex: p.hot)
+            let hot = Color(hex: p.hot), cool = Color(hex: p.cool)
             let lw = min(w, h * 0.42)            // the lamp keeps its proportions in any widget shape
+            let glass = Trapezoid(topRatio: 0.62, flip: true)
             ZStack {
-                // glow behind the lamp
-                Circle().fill(hot.opacity(0.35)).frame(width: lw * 1.6).blur(radius: lw * 0.35).offset(y: h * 0.06)
+                // the lamp's light on whatever is behind it
+                Ellipse().fill(RadialGradient(colors: [hot.opacity(0.55), hot.opacity(0)], center: .center, startRadius: 0, endRadius: lw))
+                    .frame(width: lw * 2.2, height: h * 0.9).offset(y: h * 0.04)
                 VStack(spacing: 0) {
-                    // cap
-                    Trapezoid(topRatio: 0.45).fill(LinearGradient(colors: [.gray.opacity(0.9), .white.opacity(0.8), .gray.opacity(0.6)], startPoint: .leading, endPoint: .trailing))
+                    MetalPart(shape: Trapezoid(topRatio: 0.45), hot: hot)
                         .frame(width: lw * 0.42, height: h * 0.14)
-                    // glass with moving lava
+                    Capsule().fill(chrome).frame(width: lw * 0.47, height: max(1.5, h * 0.012))     // a polished rim
+                        .overlay(Capsule().fill(.white.opacity(0.35)).frame(height: 0.6).offset(y: -0.4))
+                    // the glass: lava, a warm glow from the bulb, and reflections on the curved surface
                     ZStack {
                         LavaField(p: p, t: t, glow: false, count: 5)
-                        Trapezoid(topRatio: 0.62, flip: true).stroke(.white.opacity(0.18), lineWidth: 1)
+                        RadialGradient(colors: [hot.opacity(0.45), .clear], center: .bottom, startRadius: 0, endRadius: lw * 0.6)
+                        LinearGradient(stops: [.init(color: .white.opacity(0.0), location: 0.08), .init(color: .white.opacity(0.32), location: 0.17),
+                                               .init(color: .white.opacity(0.0), location: 0.3), .init(color: .white.opacity(0.0), location: 0.8),
+                                               .init(color: .white.opacity(0.12), location: 0.88), .init(color: .white.opacity(0.0), location: 0.95)],
+                                       startPoint: .leading, endPoint: .trailing)
+                        glass.stroke(LinearGradient(colors: [.white.opacity(0.45), cool.opacity(0.15), .white.opacity(0.25)], startPoint: .leading, endPoint: .trailing), lineWidth: 0.8)
                     }
-                    .clipShape(Trapezoid(topRatio: 0.62, flip: true))
+                    .clipShape(glass)
                     .frame(width: lw * 0.68, height: h * 0.52)
-                    // base
-                    Trapezoid(topRatio: 0.6).fill(LinearGradient(colors: [.gray.opacity(0.7), .white.opacity(0.85), .gray.opacity(0.5)], startPoint: .leading, endPoint: .trailing))
-                        .frame(width: lw * 0.74, height: h * 0.22)
+                    Capsule().fill(chrome).frame(width: lw * 0.74, height: max(1.5, h * 0.014))
+                        .overlay(Capsule().fill(hot.opacity(0.5)).frame(height: 0.8).offset(y: -0.5))    // lava light on the rim
+                    MetalPart(shape: Flare(), hot: hot)
+                        .frame(width: lw * 0.78, height: h * 0.21)
                 }
+                .shadow(color: .black.opacity(0.45), radius: 3, y: 2)
             }
             .frame(width: w, height: h)
         }
@@ -278,6 +327,7 @@ struct LampWidgetIntent: WidgetConfigurationIntent {
     static var description = IntentDescription("Choose how the lamp looks.")
     @Parameter(title: "Style", default: .lava) var style: LampStyle
     @Parameter(title: "Session buttons", default: false) var buttons: Bool
+    @Parameter(title: "Glass background", default: false) var glass: Bool
 }
 
 struct LavaEntry: TimelineEntry {
@@ -285,18 +335,19 @@ struct LavaEntry: TimelineEntry {
     let palette: LullShared.Palette
     let style: LampStyle
     let buttons: Bool
+    var glass = false
 }
 
 struct LavaProvider: AppIntentTimelineProvider {
     static let step: TimeInterval = 2, frames = 300     // a new frame every 2 s, for 10 minutes, then iOS refreshes it
     func placeholder(in context: Context) -> LavaEntry { LavaEntry(date: .now, palette: .init(), style: .lava, buttons: false) }
     func snapshot(for c: LampWidgetIntent, in context: Context) async -> LavaEntry {
-        LavaEntry(date: .now, palette: LullShared.palette, style: c.style, buttons: c.buttons)
+        LavaEntry(date: .now, palette: LullShared.palette, style: c.style, buttons: c.buttons, glass: c.glass)
     }
     func timeline(for c: LampWidgetIntent, in context: Context) async -> Timeline<LavaEntry> {
         let now = Date(), p = LullShared.palette
         let entries = (0..<Self.frames).map {
-            LavaEntry(date: now.addingTimeInterval(Double($0) * Self.step), palette: p, style: c.style, buttons: c.buttons)
+            LavaEntry(date: now.addingTimeInterval(Double($0) * Self.step), palette: p, style: c.style, buttons: c.buttons, glass: c.glass)
         }
         return Timeline(entries: entries, policy: .atEnd)
     }
@@ -307,7 +358,16 @@ struct LampWidget: Widget {
         AppIntentConfiguration(kind: "LullLamp", intent: LampWidgetIntent.self, provider: LavaProvider()) { entry in
             LampWidgetView(entry: entry)
                 .containerBackground(for: .widget) {
-                    LinearGradient(colors: [Color(hex: entry.palette.liqTop), .black], startPoint: .top, endPoint: .bottom)
+                    if entry.glass {
+                        // see-through: the wallpaper shows behind the lava, under a thin pane of glass
+                        ZStack {
+                            Color.clear
+                            LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.03), .white.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                            ContainerRelativeShape().strokeBorder(LinearGradient(colors: [.white.opacity(0.5), .white.opacity(0.08), .white.opacity(0.25)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+                        }
+                    } else {
+                        LinearGradient(colors: [Color(hex: entry.palette.liqTop), .black], startPoint: .top, endPoint: .bottom)
+                    }
                 }
                 .widgetURL(URL(string: "lull://open"))
         }
@@ -326,7 +386,7 @@ struct LampWidgetView: View {
         let showButtons = entry.buttons && family != .systemSmall
         ZStack(alignment: .bottomLeading) {
             if entry.style == .lava {
-                LavaField(p: entry.palette, t: t, count: 7, scale: 0.85, topPool: false)   // big and small blobs that meet and part
+                LavaField(p: entry.palette, t: t, count: 7, scale: 0.85, topPool: false, liquid: !entry.glass)   // big and small blobs that meet and part
                 if showButtons { buttons(vertical: false).padding(12) }
             } else if showButtons && family == .systemMedium {
                 HStack(spacing: 14) {
@@ -424,6 +484,11 @@ struct LavaBreath: View {
 struct IslandSide: View {
     let st: SessionActivityAttributes.ContentState
     let cameraOnRight: Bool
+    /// a speck's place: scattered differently every cycle and on each side, some just out of frame
+    static func speck(_ i: Int, seed: Double, right: Bool) -> (x: CGFloat, y: CGFloat, size: CGFloat) {
+        func r(_ k: Double) -> CGFloat { let v = sin(seed * 12.9898 + Double(i) * 78.233 + k * 37.719 + (right ? 4.1 : 0)) * 43758.5453; return CGFloat(v - v.rounded(.down)) }
+        return (x: -0.15 + 1.3 * r(1), y: 0.12 + 0.76 * r(2), size: 0.07 + 0.12 * r(3))
+    }
     var body: some View {
         let hot = Color(hex: st.hot), cool = Color(hex: st.cool)
         GeometryReader { g in
@@ -444,6 +509,16 @@ struct IslandSide: View {
                 LavaBreath(st: st, towardLeft: cameraOnRight, thickness: h / 4, color: .black)
                     .frame(width: w * 0.55).position(x: inner + into * w * 0.275, y: h * 0.5)
                     .blur(radius: h * 0.15)
+                // specks of black drifting through the lava, in and out of frame (different on each side,
+                // reshuffled every few seconds and glided to their new places)
+                ZStack {
+                    ForEach(0..<5, id: \.self) { i in
+                        let pt = Self.speck(i, seed: st.cycleStart.timeIntervalSince1970, right: !cameraOnRight)
+                        Circle().fill(.black).frame(width: h * pt.size, height: h * pt.size)
+                            .position(x: w * pt.x, y: h * pt.y).blur(radius: h * 0.02)
+                    }
+                }
+                .animation(.easeInOut(duration: 2), value: st.cycleStart)
                 // a steady soft edge where the lava meets the black middle
                 LinearGradient(colors: [.black, .black.opacity(0)], startPoint: cameraOnRight ? .trailing : .leading, endPoint: cameraOnRight ? .leading : .trailing)
                     .frame(width: w * 0.22).position(x: inner + into * w * 0.11, y: h / 2)
