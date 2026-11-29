@@ -38,7 +38,13 @@ final class LullAudio {
     }
 
     func configureSession() {
-        audioQ.async { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: []) }
+        audioQ.async {
+            let ses = AVAudioSession.sharedInstance()
+            try? ses.setCategory(.playback, mode: .default, options: [])
+            // a roomier audio buffer: when a menu makes the phone briefly busy, the sound keeps flowing
+            // instead of stuttering (Lull's sounds are slow and soft, so the extra ~40 ms isn't noticeable)
+            try? ses.setPreferredIOBufferDuration(0.046)
+        }
     }
 
     // MARK: settings from the lamp
@@ -261,6 +267,7 @@ final class Synth {
     // incoming notes
     private let inbox = OSAllocatedUnfairLock(initialState: [Voice]())
     private var voices: [Voice] = []
+    private var spare: [Voice] = { var a = [Voice](); a.reserveCapacity(32); return a }()
 
     // noise
     private var rng: UInt32 = 0x9E3779B9, brown: Float = 0
@@ -302,9 +309,14 @@ final class Synth {
     }
 
     func render(_ n: Int, _ L: UnsafeMutablePointer<Float>, _ R: UnsafeMutablePointer<Float>) {
-        if let new = inbox.withLockIfAvailable({ st -> [Voice]? in
-            if st.isEmpty { return nil }; let x = st; st.removeAll(keepingCapacity: true); return x }) ?? nil {
-            for v in new where voices.count < 56 { voices.append(v) }
+        // pick up new notes without allocating memory here (allocation on the audio thread causes clicks)
+        inbox.withLockIfAvailable { st in
+            if st.isEmpty { return }
+            swap(&st, &spare)
+        }
+        if !spare.isEmpty {
+            for v in spare where voices.count < 56 { voices.append(v) }
+            spare.removeAll(keepingCapacity: true)
         }
         let twoPi: Float = 2 * .pi, inv = 1 / sr
         let kFast = 1 - expf(-1 / (0.15 * sr)), kSlow = 1 - expf(-1 / (1.4 * sr)), kMaster = 1 - expf(-1 / (0.5 * sr))
