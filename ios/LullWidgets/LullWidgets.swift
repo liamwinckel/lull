@@ -299,9 +299,10 @@ struct LavaBreath: View {
     let st: SessionActivityAttributes.ContentState
     var towardLeft = false
     var thickness: CGFloat = 1
+    var opposite = false          // breathe the other way (one finger reaches while another pulls back)
     var body: some View {
         let hot = Color(hex: st.hot)
-        ProgressView(timerInterval: st.cycleStart...st.cycleEnd, countsDown: !st.growing,
+        ProgressView(timerInterval: st.cycleStart...st.cycleEnd, countsDown: opposite ? st.growing : !st.growing,
                      label: { EmptyView() }, currentValueLabel: { EmptyView() })
             .progressViewStyle(.linear)
             .tint(hot)
@@ -309,8 +310,9 @@ struct LavaBreath: View {
     }
 }
 
-/// One side of the compact island, filled with lava. The fill reaches toward the camera and breathes
-/// back and forth, so the black around the camera seems to swell and shrink.
+/// One side of the compact island, filled with lava. A soft cluster of blobs hugs the island's rounded
+/// outer end, and two rounded fingers reach toward the camera and pull back (one in, one out), so the
+/// black around the camera seems to swell and shrink.
 struct IslandSide: View {
     let st: SessionActivityAttributes.ContentState
     let cameraOnRight: Bool
@@ -318,15 +320,24 @@ struct IslandSide: View {
         let hot = Color(hex: st.hot), cool = Color(hex: st.cool)
         GeometryReader { g in
             let w = g.size.width, h = g.size.height
-            ZStack(alignment: cameraOnRight ? .leading : .trailing) {
-                // the steady part of the lava, from the island's outer edge
-                Capsule()
-                    .fill(LinearGradient(colors: [cool, hot], startPoint: cameraOnRight ? .leading : .trailing, endPoint: cameraOnRight ? .trailing : .leading))
-                    .frame(width: w * 0.62, height: h)
-                // the part that stretches toward the camera and back
-                LavaBreath(st: st, towardLeft: !cameraOnRight, thickness: h / 4)
-                    .frame(width: w * 0.62)
-                    .offset(x: cameraOnRight ? w * 0.38 : -w * 0.38)
+            let fx: (CGFloat) -> CGFloat = { cameraOnRight ? $0 : w - $0 }      // mirror for the right side
+            let cluster = ZStack {
+                Circle().frame(width: h * 1.05, height: h * 1.05).position(x: fx(h * 0.5), y: h * 0.5)
+                Circle().frame(width: h * 0.78, height: h * 0.78).position(x: fx(h * 0.98), y: h * 0.4)
+                Circle().frame(width: h * 0.58, height: h * 0.58).position(x: fx(h * 1.3), y: h * 0.66)
+                Circle().frame(width: h * 0.4, height: h * 0.4).position(x: fx(h * 1.58), y: h * 0.36)
+            }
+            let lava = LinearGradient(colors: [cool, hot], startPoint: cameraOnRight ? .leading : .trailing, endPoint: cameraOnRight ? .trailing : .leading)
+            ZStack {
+                // a soft glow so the lava melts into the island's black
+                lava.mask(cluster).blur(radius: h * 0.22).opacity(0.75)
+                lava.mask(cluster)
+                    .overlay(RadialGradient(colors: [.white.opacity(0.35), .clear], center: .init(x: cameraOnRight ? 0.25 : 0.75, y: 0.25), startRadius: 0, endRadius: h * 0.7).mask(cluster))
+                // the fingers reaching toward the camera
+                LavaBreath(st: st, towardLeft: !cameraOnRight, thickness: h / 9)
+                    .frame(width: w * 0.62).position(x: fx(w * 0.62), y: h * 0.36)
+                LavaBreath(st: st, towardLeft: !cameraOnRight, thickness: h / 12, opposite: true)
+                    .frame(width: w * 0.56).position(x: fx(w * 0.6), y: h * 0.68)
             }
             .frame(width: w, height: h)
         }
@@ -369,16 +380,20 @@ struct SessionLiveActivity: Widget {
                     .frame(height: 14).padding(.horizontal, 6)
                 }
             } compactLeading: {
-                IslandSide(st: st, cameraOnRight: true).frame(width: 34, height: 22)
+                IslandSide(st: st, cameraOnRight: true).frame(width: 40, height: 26)
             } compactTrailing: {
                 if let end = st.endDate {
                     Text(timerInterval: Date.now...max(end, Date.now), countsDown: true)
                         .monospacedDigit().font(.caption2.weight(.semibold)).foregroundStyle(cool).frame(width: 40)
                 } else {
-                    IslandSide(st: st, cameraOnRight: false).frame(width: 34, height: 22)
+                    IslandSide(st: st, cameraOnRight: false).frame(width: 40, height: 26)
                 }
             } minimal: {
-                Circle().fill(RadialGradient(colors: [cool, hot], center: .init(x: 0.35, y: 0.3), startRadius: 0, endRadius: 12))
+                ZStack {
+                    Circle().fill(hot).blur(radius: 4).opacity(0.7)
+                    Circle().fill(RadialGradient(colors: [cool, hot], center: .init(x: 0.35, y: 0.3), startRadius: 0, endRadius: 12))
+                        .overlay(Circle().fill(cool).frame(width: 9, height: 9).offset(x: 6, y: -6))
+                }
             }
             .keylineTint(hot)
         }
