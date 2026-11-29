@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         UNUserNotificationCenter.current().delegate = self
         LiveSession.endAll(wait: false)      // nothing left over from a run that was quit or crashed
         LullAudio.shared.configureSession()
+        _ = Store.shared                       // start listening for purchases right away
         NowPlaying.shared.setUpRemoteCommands()
         // play / pause from the lava Live Activity
         LullShared.toggleSound = { LullAudio.shared.setPlaying(!NowPlaying.shared.playing) }

@@ -374,6 +374,7 @@
   #pw .pwcode.show{display:flex}
   #pw .pwcode input{flex:1;min-width:0;border:none;border-radius:16px;padding:12px 14px;font:inherit;font-size:16px;letter-spacing:.12em;text-transform:uppercase;color:#fff;background:rgba(255,255,255,.1);outline:none;-webkit-user-select:text;user-select:text}
   #pw .pwcode button{border:none;border-radius:16px;padding:0 18px;font:inherit;font-weight:600;color:#140808;background:var(--hot)}
+  #pw .fine a{color:inherit;text-decoration:underline;padding:0 4px}
   #pw .fine button{border:none;background:none;color:inherit;font:inherit;text-decoration:underline;padding:0 4px}
   /* locked cards: everything shows, a tap opens the paywall */
   .card.locked .pwlock{display:flex}
@@ -572,11 +573,11 @@
   </ul>
   <div class="plans">
     <button class="plan on" data-plan="year"><div><b id="pwPlan">Yearly</b><small id="pwPrice">7 days free, then $14.99 / year</small></div><em>BEST VALUE</em></button>
-    <button class="plan" data-plan="life"><div><b>Lifetime</b><small>$29.99 once · yours forever</small></div></button>
+    <button class="plan" data-plan="life"><div><b>Lifetime</b><small id="pwLife">$29.99 once · yours forever</small></div></button>
   </div>
   <button class="cta" id="pwCta">Start free trial</button>
   <button class="alt" id="pwAlt">Not now</button>
-  <div class="fine">Sample paywall for testing: nothing is charged.<br><button id="pwRestore">Restore</button>·<button id="pwCodeBtn">Have a code?</button>·<button id="pwReset">Reset demo</button></div>
+  <div class="fine"><span id="pwFine">Sample paywall for testing: nothing is charged.</span><br><button id="pwRestore">Restore</button>·<button id="pwCodeBtn">Have a code?</button>·<a data-link href="https://app.liamwinckel.com/lull/terms/">Terms</a>·<a data-link href="https://app.liamwinckel.com/lull/privacy/">Privacy</a><span id="pwResetDot">·</span><button id="pwReset">Reset test</button></div>
   <form class="pwcode" id="pwCode"><input id="pwCodeIn" placeholder="Enter code" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Code"><button type="submit">Apply</button></form>
 </div></div>
 <div id="nogl">This device can’t run the lava renderer (WebGL is unavailable).</div>
@@ -3332,9 +3333,16 @@ async function keepAwake() { try { if (navigator.wakeLock) wakeLock = await navi
 
 /* ---------- Lull Premium: a sample free-trial paywall (no real purchases yet) ---------- */
 const PW = (() => {
-  const el = $("#pw"); let why = "", onClose = null;
-  const state = () => store.get("premium", "none");          // none | trial | sub | life
-  const unlocked = () => state() !== "none";
+  const el = $("#pw"); let why = "", onClose = null, busy = false;
+  // In the iPhone app, Premium comes from the App Store (the app sends its state). On the web there's no
+  // App Store, so the paywall stays a sample that remembers its choice on this device.
+  let ns = null;                                                 // App Store state from the app
+  const app = () => !!(NATIVE && ns);                            // in the iPhone app: buying goes through Apple
+  const real = () => app() && !ns.debug;                         // an App Store build (no test tools)
+  const state = () => store.get("premium", "none");             // sample/test state: none | trial | sub | life
+  const unlocked = () => (NATIVE && ns) ? (ns.premium || (ns.debug && state() !== "none")) : state() !== "none";
+  const trialOK = () => (NATIVE && ns) ? ns.trial !== false : !store.get("trialUsed", false);
+  const price = k => (ns && ns.products && ns.products[k] && ns.products[k].price) || (k === "life" ? "$29.99" : "$14.99");
   let plan = "year";
   const COPY = {
     welcome: ["Make the lamp <b>truly yours</b>", "Try everything free for 7 days. Cancel anytime."],
@@ -3342,14 +3350,20 @@ const PW = (() => {
     widgets: ["Lava on your <b>Home Screen</b>", "Live, moving lava widgets in your lamp's colours, full screen or as a little lamp."],
     design:  ["Design <b>your own lamp</b>", "Finishes, caps, bases and proportions: build a lamp that's only yours."],
   };
-  // the button and price lines follow the chosen plan (and whether the free week has been used)
+  // the button and price lines follow the chosen plan (and whether the free week is still available)
   function label() {
-    const trialOK = !store.get("trialUsed", false);
+    const t = trialOK(), y = price("year"), l = price("life");
     document.querySelectorAll("#pw .plan").forEach(b => b.classList.toggle("on", b.dataset.plan === plan));
-    $("#pwPrice").textContent = trialOK ? "7 days free, then $14.99 / year" : "$14.99 / year · about $1.25 a month";
-    if (plan === "life") { $("#pwCta").textContent = "Buy lifetime · $29.99"; $("#pwAlt").textContent = why === "welcome" ? "Not now" : "Maybe later"; }
-    else if (why === "welcome" && trialOK) { $("#pwCta").textContent = "Start free trial"; $("#pwAlt").textContent = "Not now"; }
-    else { $("#pwCta").textContent = "Subscribe · $14.99 / year"; $("#pwAlt").textContent = trialOK ? "Or try it free for 7 days" : "Maybe later"; }
+    $("#pwPrice").textContent = t ? `7 days free, then ${y} / year` : `${y} / year · cancel anytime`;
+    $("#pwLife").textContent = `${l} once · yours forever`;
+    $("#pwSub").textContent = why === "welcome" ? (t ? "Try everything free for 7 days. Cancel anytime." : "Unlock every look, the design lab and live widgets.") : (COPY[why] || COPY.welcome)[1];
+    if (plan === "life") { $("#pwCta").textContent = `Buy lifetime · ${l}`; $("#pwAlt").textContent = why === "welcome" ? "Not now" : "Maybe later"; }
+    else if (t) { $("#pwCta").textContent = "Start 7-day free trial"; $("#pwAlt").textContent = why === "welcome" ? "Not now" : "Maybe later"; }
+    else { $("#pwCta").textContent = `Subscribe · ${y} / year`; $("#pwAlt").textContent = why === "welcome" ? "Not now" : "Maybe later"; }
+    $("#pwFine").textContent = app()
+      ? `Yearly renews automatically at ${y}/year unless cancelled at least 24 hours before the end of the period. Manage or cancel anytime in Settings.`
+      : "Sample paywall for testing: nothing is charged.";
+    $("#pwReset").hidden = real(); $("#pwResetDot").hidden = real();
   }
   document.querySelectorAll("#pw .plan").forEach(b => b.addEventListener("click", () => { plan = b.dataset.plan; label(); }));
   function sync() {
@@ -3358,27 +3372,42 @@ const PW = (() => {
     nat("premium", { on });
   }
   function show(kind) {
-    why = kind; const [t, sub] = COPY[kind] || COPY.welcome;
-    $("#pwTitle").innerHTML = t; $("#pwSub").textContent = sub;
-    plan = "year"; label();
+    if (unlocked() && kind === "welcome") return;
+    why = kind; const [t] = COPY[kind] || COPY.welcome;
+    $("#pwTitle").innerHTML = t;
+    plan = "year"; setBusy(false); label();
     el.classList.add("show"); el.setAttribute("aria-hidden", "false");
     try { closeSheet && closeSheet(); } catch (e) {}
   }
   function hide() { el.classList.remove("show"); el.setAttribute("aria-hidden", "true"); const f = onClose; onClose = null; f && f(); }
+  function setBusy(on) { busy = on; $("#pwCta").disabled = on; $("#pwCta").style.opacity = on ? .6 : 1; if (on) $("#pwCta").textContent = "One moment…"; }
   function grant(kind, msg) { store.set("premium", kind); if (kind === "trial") store.set("trialUsed", true); sync(); hide(); showToast(msg); }
   $("#pwCta").addEventListener("click", () => {
+    if (busy) return;
     store.set("pwSeen", true);
-    if (plan === "life") grant("life", "Lifetime unlocked · sample, nothing charged");
-    else if (why === "welcome" && !store.get("trialUsed", false)) grant("trial", "Free trial started · sample, nothing charged");
-    else grant("sub", "Welcome to Lull Premium · sample, nothing charged");
+    if (app()) { setBusy(true); nat("buy", { plan }); return; }       // Apple's purchase sheet takes it from here
+    if (plan === "life") grant("life", "Lifetime unlocked · test, nothing charged");
+    else if (trialOK()) grant("trial", "Free trial started · test, nothing charged");
+    else grant("sub", "Welcome to Lull Premium · test, nothing charged");
   });
-  $("#pwAlt").addEventListener("click", () => {
-    store.set("pwSeen", true);
-    if (plan === "year" && why !== "welcome" && !store.get("trialUsed", false)) grant("trial", "Free trial started · sample, nothing charged");
-    else hide();
+  $("#pwAlt").addEventListener("click", () => { store.set("pwSeen", true); hide(); });
+  // results from the App Store
+  window.__lullStore = st => { ns = st; sync(); if (el.classList.contains("show")) { if (unlocked() && !busy) hide(); else if (!busy) label(); } };
+  window.__lullStoreResult = (kind, r) => {
+    setBusy(false); label();
+    if (kind === "buy") {
+      if (r === "success") { hide(); showToast("Welcome to Lull Premium"); }
+      else if (r === "pending") { hide(); showToast("Waiting for approval · Premium unlocks once it's approved"); }
+      else if (r === "failed") showToast("The purchase didn't go through. Please try again.");
+    } else if (kind === "restore") {
+      if (r === "success") { hide(); showToast("Purchases restored"); } else showToast("No purchases found for this Apple ID");
+    }
+  };
+  // codes: in the App Store build, Apple's offer-code sheet; elsewhere, a code for friends and family
+  $("#pwCodeBtn").addEventListener("click", () => {
+    if (real()) { nat("redeem"); return; }
+    $("#pwCode").classList.toggle("show"); if ($("#pwCode").classList.contains("show")) $("#pwCodeIn").focus();
   });
-  // a code for friends and family (sample build; the App Store build will use Apple's offer codes)
-  $("#pwCodeBtn").addEventListener("click", () => { $("#pwCode").classList.toggle("show"); if ($("#pwCode").classList.contains("show")) $("#pwCodeIn").focus(); });
   $("#pwCode").addEventListener("submit", e => {
     e.preventDefault();
     const c = $("#pwCodeIn").value.trim().toUpperCase();
@@ -3387,8 +3416,16 @@ const PW = (() => {
   });
   $("#pwX").addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); store.set("pwSeen", true); hide(); });
   ["pointerdown", "pointermove", "pointerup", "touchstart", "touchmove", "touchend"].forEach(t => el.addEventListener(t, e => e.stopPropagation()));
-  $("#pwRestore").addEventListener("click", () => { if (unlocked()) { hide(); showToast("Purchases restored"); } else showToast("Nothing to restore yet"); });
-  $("#pwReset").addEventListener("click", () => { store.set("premium", "none"); store.set("trialUsed", false); store.set("pwSeen", false); sync(); showToast("Demo reset: Premium locked again"); show("welcome"); });
+  $("#pwRestore").addEventListener("click", () => {
+    if (NATIVE && ns) { setBusy(true); nat("restore"); return; }
+    if (unlocked()) { hide(); showToast("Purchases restored"); } else showToast("Nothing to restore yet");
+  });
+  // Terms and Privacy open in Safari (from the app) or a new tab (on the web)
+  document.querySelectorAll("#pw [data-link]").forEach(a => a.addEventListener("click", e => {
+    e.preventDefault(); const u = a.getAttribute("href");
+    if (NATIVE) nat("open", { url: u }); else window.open(u, "_blank", "noopener");
+  }));
+  $("#pwReset").addEventListener("click", () => { store.set("premium", "none"); store.set("trialUsed", false); store.set("pwSeen", false); sync(); showToast("Test reset: Premium locked again"); show("welcome"); });
   // any tap on a locked card's controls opens the paywall instead (browsing tabs and categories still works)
   const FREE = "#presetTabs,#catPick,#catGrid,.grab";
   const guard = e => {

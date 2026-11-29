@@ -62,6 +62,10 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
         Task { @MainActor in self.handle(type, body) }
     }
 
+    private func sendStore() {
+        run("window.__lullStore && window.__lullStore(\(Store.shared.stateJSON()))")
+    }
+
     private func num(_ v: Any?) -> Double { (v as? NSNumber)?.doubleValue ?? 0 }
 
     private func handle(_ type: String, _ b: [String: Any]) {
@@ -78,6 +82,9 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
                 self?.run(String(format: "window.__lullNote && window.__lullNote(%.2f)", v))
             }
             NowPlaying.shared.onToggle = { [weak self] on in self?.run("window.__lullSetSound && window.__lullSetSound(\(on))") }
+            // Premium from the App Store: tell the lamp now, and again whenever it changes
+            Store.shared.onChange = { [weak self] in self?.sendStore() }
+            sendStore()
             // sound switched natively (island button, sleep timer): keep the lamp's sound switch in step
             LullAudio.shared.onPlayingChanged = { [weak self] on in self?.run("window.__lullSetSound && window.__lullSetSound(\(on))") }
 
@@ -124,6 +131,19 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
                 if let s = sessionStart, Date().timeIntervalSince(s) >= 30 { Health.shared.logMindful(from: s, to: Date()) }
                 sessionStart = nil
             }
+
+        case "buy":
+            let id = (b["plan"] as? String) == "life" ? Store.lifetime : Store.yearly
+            Task { let r = await Store.shared.buy(id); self.run("window.__lullStoreResult && window.__lullStoreResult('buy','\(r.rawValue)')") }
+
+        case "restore":
+            Task { let on = await Store.shared.restore(); self.run("window.__lullStoreResult && window.__lullStoreResult('restore','\(on ? "success" : "none")')") }
+
+        case "redeem":
+            Store.shared.redeemCode()
+
+        case "open":
+            if let s = b["url"] as? String, let url = URL(string: s), url.scheme == "https" { UIApplication.shared.open(url) }
 
         case "premium":
             let on = b["on"] as? Bool ?? false
