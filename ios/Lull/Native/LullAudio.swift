@@ -3,7 +3,8 @@ import os
 
 /// Native sound: the soundscapes, generative music and tones run here (not in the web view),
 /// so they keep playing with the screen locked and fade out on the sleep timer.
-/// Taps, pops, blubs and the breath sound stay in the lamp.
+/// Touch sounds (pops, splits, blubs and stir notes) play here too, so they're instant and never go missing.
+/// The breath sound stays in the lamp.
 @MainActor
 final class LullAudio {
     static let shared = LullAudio()
@@ -56,6 +57,47 @@ final class LullAudio {
         if ph == 0, on, music == "bowl" { play("bowl", Self.pick(0, 6), 0.8); nextNote = 9 }
     }
     func chime() { if on { play("bowl", Self.penta[5], 0.9) } }
+
+    // MARK: touch sounds (mirror the lamp's web synth)
+    private static let scale: [Float] = [220, 261.63, 293.66, 329.63, 392, 440, 523.25, 587.33, 659.25]
+    func fx(_ k: String, size: Float, merge: Bool, y: Float, style: String, vol: Float) {
+        guard on, vol > 0.001 else { return }
+        startEngine()
+        let sr = synth.sr
+        // a pitch slide from one frequency to another over `secs`
+        func slide(_ v: inout Voice, _ from: Float, _ to: Float, _ secs: Float) {
+            v.glide = powf(to / from, 1 / (secs * sr)); v.glideN = secs * sr
+        }
+        switch k {
+        case "plip":                                   // a bubble pops: a tiny rising blip
+            var v = Voice.partials([(900, 0.05 * vol, 0.12)], attack: 0.005, sr: sr)
+            slide(&v, 900, 1700, 0.06); v.dest = 1; synth.add(v)
+        case "bloop":                                  // a blob splits: two quick rising bloops
+            for i in 0..<2 {
+                let f0 = (160 + (1 - size) * 260) * (i == 1 ? 1.5 : 1)
+                var v = Voice.partials([(f0, (i == 1 ? 0.1 : 0.2) * vol, 0.32)], attack: 0.012, sr: sr)
+                slide(&v, f0, f0 * 2.3, 0.14); v.delay = Float(i) * 0.08 * sr; v.dest = 1; synth.add(v)
+            }
+        case "blub":                                   // blobs merge: a thick, low, sagging blub
+            let base = 55 + (1 - size) * 75 + Float.random(in: 0...12)
+            let parts: [(Float, Float, Float)] = [(0, 1, 0.34), (0.11, merge ? 0.72 : 1.35, 0.14)]
+            for (dly, mul, pk) in parts {
+                let f0 = base * mul * 1.6
+                var v = Voice.partials([(f0, pk * vol, 0.42)], attack: 0.02, sr: sr)
+                slide(&v, f0, f0 * (merge ? 0.55 : 0.8), 0.32); v.delay = dly * sr; v.dest = 1; synth.add(v)
+            }
+        case "note":                                   // stirring: a note from the scale, higher near the top
+            let S = Self.scale, f = S[max(0, min(S.count - 1, Int((1 - y) * Float(S.count))))]
+            var v: Voice
+            switch style {
+            case "glass": v = Voice.partials([(f * 2, 0.05 * vol, 1.8), (f * 5.52, 0.012 * vol, 0.7)], attack: 0.004, sr: sr)
+            case "soft": v = Voice.partials([(f * 0.5, 0.09 * vol, 2.6), (f * 1.5, 0.006 * vol, 1.6), (f * 2.5, 0.002 * vol, 1)], attack: 0.18, sr: sr)
+            default: v = Voice.partials([(f, 0.07 * vol, 2.2), (f * 2.005, 0.015 * vol, 1.4)], attack: 0.06, sr: sr)
+            }
+            v.dest = 2; synth.add(v)
+        default: break
+        }
+    }
 
     // MARK: engine
     private func startEngine() {
@@ -169,6 +211,9 @@ final class LullAudio {
 struct Voice {
     var freq = SIMD4<Float>(repeating: 0), amp = SIMD4<Float>(repeating: 0), decay = SIMD4<Float>(repeating: 1), phase = SIMD4<Float>(repeating: 0)
     var attack: Float = 1, age: Float = 0, isPad = false, peak: Float = 0
+    var glide: Float = 1, glideN: Float = 0      // per-sample pitch multiplier, for how many samples
+    var delay: Float = 0                         // samples of silence before it starts
+    var dest: UInt8 = 0                          // 0 music, 1 touch sound (dry), 2 touch note (with echo)
 
     static func partials(_ p: [(Float, Float, Float)], attack: Float, sr: Float) -> Voice {
         var v = Voice()
@@ -299,11 +344,12 @@ final class Synth {
                 tone = (0.06 * (sinf(hzPh[0]) + sinf(hzPh[1])) + 0.012 * (sinf(hzPh[2]) + sinf(hzPh[3]))) * hzG
             }
 
-            // ---- music voices
-            var m: Float = 0
+            // ---- music voices and touch sounds
+            var m: Float = 0, fd: Float = 0, fe: Float = 0
             var j = 0
             while j < voices.count {
                 var v = voices[j]
+                if v.age < v.delay { v.age += 1; voices[j] = v; j += 1; continue }
                 var out: Float = 0, alive = true
                 if v.isPad {
                     let A = 4 * sr, D = 7 * sr
@@ -314,24 +360,26 @@ final class Synth {
                     out = s * v.peak * e
                     alive = v.age < A + D
                 } else {
-                    let a = min(1, v.age / v.attack)
+                    let age = v.age - v.delay
+                    let a = min(1, age / v.attack)
+                    if age < v.glideN { v.freq *= v.glide }
                     v.phase += v.freq * (twoPi * inv)
                     for k in 0..<4 where v.phase[k] > twoPi { v.phase[k] -= twoPi }
                     out = (v.amp[0] * sinf(v.phase[0]) + v.amp[1] * sinf(v.phase[1]) + v.amp[2] * sinf(v.phase[2]) + v.amp[3] * sinf(v.phase[3])) * a
-                    if v.age >= v.attack { v.amp *= v.decay }
+                    if age >= v.attack { v.amp *= v.decay }
                     alive = v.amp.max() > 1e-5
                 }
                 v.age += 1
-                m += out
+                switch v.dest { case 1: fd += out; case 2: fe += out; default: m += out }
                 if alive { voices[j] = v; j += 1 } else { voices.swapAt(j, voices.count - 1); voices.removeLast() }
             }
             m *= mus
             // a soft echo on the music
             let d = echo[echoI]
             let dl = echoLP.process(d)
-            echo[echoI] = m * 0.55 + dl * 0.42
+            echo[echoI] = (m + fe) * 0.55 + dl * 0.42
             echoI += 1; if echoI >= echo.count { echoI = 0 }
-            m += dl
+            m += dl + fe + fd
 
             let x = tanhf((sc + tone + m) * master * sleep)
             L[i] = x; R[i] = x

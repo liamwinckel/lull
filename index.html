@@ -1757,8 +1757,9 @@ function copyBg() {
   try { bgCx.drawImage(canvas, (L.cx - L.hwMax * 0.74) * S, (L.gT + hgt * 0.05) * S, L.hwMax * 1.48 * S, hgt * 0.9 * S, 0, 0, bgCv.width, bgCv.height); } catch (e) {}
 }
 // if frames run slow for a while, render slightly fewer pixels (invisible on a phone screen); recover when it's smooth again
+const bootT = performance.now();
 function perfWatch(raw) {
-  if (document.hidden || raw > 0.09) return;
+  if (document.hidden || raw > 0.09 || performance.now() - bootT < 3000) return;   // the first seconds are always slow (shaders warming up)
   if (raw > 1 / 45) { slowT += raw; fastT = 0; } else if (raw < 1 / 57) { fastT += raw; slowT = Math.max(0, slowT - raw * 0.5); }
   if ((resLock -= raw) > 0) return;
   if (slowT > 1.2 && resQ > 0.62) { resQ = Math.max(0.62, resQ - 0.12); applyRes(); slowT = 0; resLock = 2; }
@@ -1954,6 +1955,7 @@ const audio = (() => {
       resume(); level();
     },
     note(yFrac) {
+      if (NATIVE) { if (soundOn && toneVol > 0.001) nat("fx", { k: "note", y: yFrac, st: toneStyle, v: toneVol * 1.4 }); return; }
       if (!AC || !soundOn || toneVol <= 0.001) return;
       const idx = clamp(Math.floor((1 - yFrac) * SCALE.length), 0, SCALE.length - 1), f = SCALE[idx];
       const osc = (type, freq) => { const o = AC.createOscillator(); o.type = type; o.frequency.value = freq; return o; };
@@ -1970,6 +1972,8 @@ const audio = (() => {
       }
     },
     plip() {
+      // in the iPhone app, touch sounds play in the native synth: instant, and always heard
+      if (NATIVE) { if (soundOn && popVol > 0.001) nat("fx", { k: "plip", v: popVol * 1.4 }); return; }
       if (!AC || !soundOn || popVol <= 0.001) return;
       const o = AC.createOscillator(); o.type = "sine"; const tt = AC.currentTime;
       o.frequency.setValueAtTime(900, tt); o.frequency.exponentialRampToValueAtTime(1700, tt + 0.06);
@@ -1977,6 +1981,7 @@ const audio = (() => {
     },
     // a thick, low "blub": a sine that sags in pitch, with a softer echo a moment later (size 0..1: bigger = deeper)
     blub(size, merge) {
+      if (NATIVE) { const now = performance.now(); if (soundOn && lavaVol > 0.001 && now - lastBlub >= 220) { lastBlub = now; nat("fx", { k: "blub", s: size, m: !!merge, v: lavaVol * 1.6 }); } return; }
       if (!AC || !soundOn || lavaVol <= 0.001) return;
       const now = performance.now(); if (now - lastBlub < 220) return; lastBlub = now;
       const base = 55 + (1 - size) * 75 + Math.random() * 12;
@@ -1988,6 +1993,7 @@ const audio = (() => {
       }, dly * 1000));
     },
     bloop(size) {
+      if (NATIVE) { if (soundOn && popVol > 0.001) nat("fx", { k: "bloop", s: size, v: popVol * 1.4 }); return; }
       if (!AC || !soundOn || popVol <= 0.001) return;
       [0, 0.08].forEach((delay, i) => {
         setTimeout(() => {
@@ -3109,7 +3115,7 @@ document.addEventListener("dblclick", e => e.preventDefault());
 function heal() {
   appEl.style.display = "none"; void appEl.offsetHeight; appEl.style.display = "";
   resize();
-  $("#ver").textContent = `Lull v63 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
+  $("#ver").textContent = `Lull v64 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
 }
 let wakeLock = null;
 async function keepAwake() { try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} }

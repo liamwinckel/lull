@@ -16,6 +16,7 @@ struct LampWebView: UIViewRepresentable {
 
         let web = WKWebView(frame: .zero, configuration: config)
         web.isOpaque = false
+        web.alpha = 0   // fades in once the lamp says it's ready
         web.backgroundColor = .black
         web.scrollView.backgroundColor = .black
         web.scrollView.isScrollEnabled = false
@@ -67,6 +68,9 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
         switch type {
         case "ready":
             AppState.shared.lampReady = true
+            if let w = webView, w.alpha < 1 {
+                UIView.animate(withDuration: 0.9, delay: 0.35, options: [.curveEaseOut, .allowUserInteraction]) { w.alpha = 1 }
+            }
             Motion.shared.onSample = { [weak self] x, y, z in
                 self?.run(String(format: "window.__lullMotion && window.__lullMotion(%.3f,%.3f,%.3f)", x, y, z))
             }
@@ -74,6 +78,10 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
                 self?.run(String(format: "window.__lullNote && window.__lullNote(%.2f)", v))
             }
             NowPlaying.shared.onToggle = { [weak self] on in self?.run("window.__lullSetSound && window.__lullSetSound(\(on))") }
+
+        case "fx":
+            LullAudio.shared.fx(b["k"] as? String ?? "plip", size: Float(num(b["s"])), merge: b["m"] as? Bool ?? false,
+                                y: Float(num(b["y"])), style: b["st"] as? String ?? "chime", vol: Float(num(b["v"])))
 
         case "haptic":
             Haptics.shared.play(b["k"] as? String ?? "light")

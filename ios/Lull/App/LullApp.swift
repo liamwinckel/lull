@@ -1,5 +1,6 @@
 import SwiftUI
 import UserNotifications
+import WidgetKit
 
 @main
 struct LullApp: App {
@@ -15,6 +16,8 @@ struct LullApp: App {
             // keep the screen awake while the lamp is showing, like a real lamp
             UIApplication.shared.isIdleTimerDisabled = (phase == .active)
             if phase == .active { WidgetReloader.reloadSoon() }
+            // fresh lava frames for the widget, starting the moment you leave the app
+            if phase == .background { WidgetCenter.shared.reloadAllTimelines() }
         }
     }
 }
