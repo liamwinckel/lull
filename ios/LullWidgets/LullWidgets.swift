@@ -38,20 +38,21 @@ struct PaletteProvider: TimelineProvider {
 /// Where every blob is at a moment in time (positions and sizes as fractions of the space).
 enum LavaMotion {
     struct Blob { let x: CGFloat, y: CGFloat, d: CGFloat }
+    // a mix of big, slow blobs and small, quicker ones; their paths cross, so they meet, melt together
+    // and pull apart again (diameter as a fraction of the space, seconds per rise and fall, lane across)
+    private static let cast: [(d: Double, period: Double, lane: Double)] = [
+        (0.36, 52, -0.10), (0.14, 23, 0.06), (0.30, 44, 0.12), (0.12, 19, -0.04),
+        (0.26, 38, -0.16), (0.16, 27, 0.16), (0.13, 21, 0.0),
+    ]
     static func blobs(at t: Double, count: Int) -> [Blob] {
-        (0..<count).map { i in
-            let fi = Double(i)
-            let period = 34 + fi * 7.0                    // seconds for one rise and fall (quicker than before)
-            let ph = fi * 1.7
-            let a = 2 * .pi * t / period + ph
-            // mostly a steady glide (triangle wave) with a little sine for softness, so blobs don't
-            // linger at the top and bottom the way a pure sine wave makes them
-            let tri = 2 / Double.pi * asin(sin(a))
-            let rise = 0.75 * tri + 0.25 * sin(a)
-            let y = 0.5 - 0.36 * rise                      // stays between ~15% and ~85% of the height
-            let x = 0.5 + (fi.truncatingRemainder(dividingBy: 2) == 0 ? -1 : 1) * (0.08 + 0.05 * fi.truncatingRemainder(dividingBy: 3))
-                + 0.1 * sin(2 * .pi * t / (period * 1.7) + ph * 2)
-            let d = (0.2 + 0.05 * fi.truncatingRemainder(dividingBy: 3)) * (1 + 0.1 * sin(2 * .pi * t / 17 + ph))
+        (0..<min(count, cast.count)).map { i in
+            let c = cast[i], fi = Double(i), ph = fi * 1.9
+            let a = 2 * .pi * t / c.period + ph
+            // mostly a steady glide (triangle wave) with a little sine for softness
+            let rise = 0.75 * (2 / Double.pi * asin(sin(a))) + 0.25 * sin(a)
+            let y = 0.5 - 0.37 * rise
+            let x = 0.5 + c.lane + 0.09 * sin(2 * .pi * t / (c.period * 1.6) + ph * 2)
+            let d = c.d * (1 + 0.08 * sin(2 * .pi * t / 13 + ph))
             return Blob(x: x, y: y, d: d)
         }
     }
@@ -152,10 +153,27 @@ struct LavaField: View {
         if topPool { for k in 0..<3 { out.append(.init(x: w * (0.25 + 0.25 * CGFloat(k)), y: -u * 0.12, r: u * 0.17)) } }
         return out
     }
+    struct Neck { var x: CGFloat; var y: CGFloat; var len: CGFloat; var thick: CGFloat; var angle: Double }
+    /// A bridge for every pair of blobs (and blob to pool): thick when they overlap, thinning to a thread as
+    /// they pull apart, gone once they're clear. Every pair always has one, so its size can glide.
+    static func necks(_ b: [Metaballs.Ball], wandering: Int) -> [Neck] {
+        var out: [Neck] = []
+        for i in 0..<wandering {
+            for j in (i + 1)..<b.count {
+                let p = b[i], q = b[j], dx = q.x - p.x, dy = q.y - p.y, d = max(0.001, (dx * dx + dy * dy).squareRoot())
+                let rmin = min(p.r, q.r), gap = d - (p.r + q.r)
+                let f = max(0, min(1, (0.7 * rmin - gap) / (1.2 * rmin)))
+                var ang = atan2(Double(dy), Double(dx)) * 180 / .pi
+                if ang < 0 { ang += 180 }; if ang >= 180 { ang -= 180 }      // a capsule looks the same both ways round
+                out.append(Neck(x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, len: d, thick: rmin * 1.05 * CGFloat(pow(f, 0.8)), angle: ang))
+            }
+        }
+        return out
+    }
     let p: LullShared.Palette
     let t: Double
     var glow = true
-    var count = 6          // how many blobs are wandering
+    var count = 7          // how many blobs are wandering
     var scale: CGFloat = 1 // blob size
     var topPool = true
     var body: some View {
@@ -164,9 +182,16 @@ struct LavaField: View {
             let hot = Color(hex: p.hot), cool = Color(hex: p.cool)
             let bl = LavaMotion.blobs(at: t, count: count)
             let balls = Self.balls(bl, w: w, h: h, u: u, scale: scale, topPool: topPool)
+            let necks = Self.necks(balls, wandering: bl.count)
             let wax = ZStack {
                 ForEach(0..<balls.count, id: \.self) { i in
                     Circle().frame(width: balls[i].r * 2, height: balls[i].r * 2).position(x: balls[i].x, y: balls[i].y)
+                }
+                // the necks between blobs that are touching or just pulling apart (always present, so they glide)
+                ForEach(0..<necks.count, id: \.self) { i in
+                    Capsule().frame(width: necks[i].len, height: necks[i].thick)
+                        .rotationEffect(.degrees(necks[i].angle))
+                        .position(x: necks[i].x, y: necks[i].y)
                 }
             }
             ZStack {
@@ -301,7 +326,7 @@ struct LampWidgetView: View {
         let showButtons = entry.buttons && family != .systemSmall
         ZStack(alignment: .bottomLeading) {
             if entry.style == .lava {
-                LavaField(p: entry.palette, t: t, count: 4, scale: 0.8, topPool: false)   // calmer: fewer, smaller blobs
+                LavaField(p: entry.palette, t: t, count: 7, scale: 0.85, topPool: false)   // big and small blobs that meet and part
                 if showButtons { buttons(vertical: false).padding(12) }
             } else if showButtons && family == .systemMedium {
                 HStack(spacing: 14) {
@@ -392,45 +417,38 @@ struct LavaBreath: View {
     }
 }
 
-/// Idea A, "Meniscus": one side of the compact island, filled with lava right out to the island's edge.
-/// Where it meets the black middle, the black is drawn as soft, sharp-edged lobes (vector metaballs) that
-/// reach into the lava and pull back each time the lava breathes, melting from one shape to the next.
+/// Idea A, "Meniscus", reworked: the island's black behaves like the liquid and the lava like the solid.
+/// Each side is filled with lava; soft waves of black roll in along its top and bottom edges and swell in
+/// from the camera side, so the lava's outline keeps warping. Every wave is a fill iOS animates by itself
+/// (smooth, with nothing to update in between), and changes from the app are applied without any fade.
 struct IslandSide: View {
     let st: SessionActivityAttributes.ContentState
     let cameraOnRight: Bool
-    static func lobes(w: CGFloat, h: CGFloat, cameraOnRight: Bool, k: CGFloat, v: CGFloat) -> [Metaballs.Ball] {
-        let inner: CGFloat = cameraOnRight ? w : 0, into: CGFloat = cameraOnRight ? -1 : 1
-        return [
-            .init(x: inner + into * h * 0.05, y: h * 0.5, r: h * 0.5),                                        // the black middle's edge
-            .init(x: inner + into * h * (0.55 + 0.3 * k), y: h * (0.3 + 0.08 * v), r: h * (0.2 + 0.08 * k)),     // a lobe reaching in
-            .init(x: inner + into * h * (0.5 + 0.3 * (1 - k)), y: h * (0.74 - 0.06 * v), r: h * (0.17 + 0.07 * (1 - k))),
-            .init(x: inner + into * h * (1.05 + 0.25 * k), y: h * (0.52 + 0.12 * v), r: h * 0.08),             // a little bubble breaking free
-        ]
-    }
     var body: some View {
         let hot = Color(hex: st.hot), cool = Color(hex: st.cool)
         GeometryReader { g in
             let w = g.size.width, h = g.size.height
-            // the black edge keeps one steady shape (swapping shapes meant a fade); all the motion comes
-            // from the swells below, which iOS animates continuously
-            let k: CGFloat = 0.5, v: CGFloat = 0
+            let inner: CGFloat = cameraOnRight ? w : 0, into: CGFloat = cameraOnRight ? -1 : 1
             ZStack {
                 LinearGradient(colors: [cool, hot], startPoint: cameraOnRight ? .leading : .trailing, endPoint: cameraOnRight ? .trailing : .leading)
                 LinearGradient(colors: [.white.opacity(0.28), .clear, .black.opacity(0.2)], startPoint: .top, endPoint: .bottom)
-                Metaballs(balls: Self.lobes(w: w, h: h, cameraOnRight: cameraOnRight, k: k, v: v), cell: 1)
-                    .fill(.black, style: FillStyle(eoFill: true))
-                // the breath: a soft swell of black that reaches into the lava and draws back. iOS animates
-                // this one itself, so it keeps moving smoothly between the app's (occasional) updates
-                LavaBreath(st: st, towardLeft: cameraOnRight, thickness: h / 4.5, color: .black)
-                    .frame(width: w * 0.6)
-                    .position(x: (cameraOnRight ? w : 0) + (cameraOnRight ? -1 : 1) * w * 0.3, y: h * 0.5)
-                    .blur(radius: h * 0.14)
-                // a second, smaller swell lower down that breathes the other way
-                LavaBreath(st: st, towardLeft: cameraOnRight, thickness: h / 7, opposite: true, color: .black)
-                    .frame(width: w * 0.5)
-                    .position(x: (cameraOnRight ? w : 0) + (cameraOnRight ? -1 : 1) * w * 0.25, y: h * 0.76)
-                    .blur(radius: h * 0.1)
+                // a wave of black rolling along the top edge, from the outer end toward the camera
+                LavaBreath(st: st, towardLeft: !cameraOnRight, thickness: h / 6, color: .black)
+                    .frame(width: w * 1.1).position(x: w / 2, y: h * 0.06)
+                    .blur(radius: h * 0.13)
+                // and one along the bottom edge, rolling the other way
+                LavaBreath(st: st, towardLeft: cameraOnRight, thickness: h / 6, opposite: true, color: .black)
+                    .frame(width: w * 1.1).position(x: w / 2, y: h * 0.94)
+                    .blur(radius: h * 0.13)
+                // the black at the camera swelling into the lava and easing back
+                LavaBreath(st: st, towardLeft: cameraOnRight, thickness: h / 4, color: .black)
+                    .frame(width: w * 0.55).position(x: inner + into * w * 0.275, y: h * 0.5)
+                    .blur(radius: h * 0.15)
+                // a steady soft edge where the lava meets the black middle
+                LinearGradient(colors: [.black, .black.opacity(0)], startPoint: cameraOnRight ? .trailing : .leading, endPoint: cameraOnRight ? .leading : .trailing)
+                    .frame(width: w * 0.22).position(x: inner + into * w * 0.11, y: h / 2)
             }
+            .transaction { $0.animation = nil }     // updates swap in instantly: no fades between states
         }
     }
 }
