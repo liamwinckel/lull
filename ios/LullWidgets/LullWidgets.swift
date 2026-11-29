@@ -413,23 +413,26 @@ struct IslandSide: View {
         let hot = Color(hex: st.hot), cool = Color(hex: st.cool)
         GeometryReader { g in
             let w = g.size.width, h = g.size.height
-            let k: CGFloat = st.growing ? 1 : 0                     // flips every few seconds while playing
-            let v = CGFloat(sin(st.cycleStart.timeIntervalSince1970 * 0.7))
+            // the black edge keeps one steady shape (swapping shapes meant a fade); all the motion comes
+            // from the swells below, which iOS animates continuously
+            let k: CGFloat = 0.5, v: CGFloat = 0
             ZStack {
                 LinearGradient(colors: [cool, hot], startPoint: cameraOnRight ? .leading : .trailing, endPoint: cameraOnRight ? .trailing : .leading)
                 LinearGradient(colors: [.white.opacity(0.28), .clear, .black.opacity(0.2)], startPoint: .top, endPoint: .bottom)
                 Metaballs(balls: Self.lobes(w: w, h: h, cameraOnRight: cameraOnRight, k: k, v: v), cell: 1)
                     .fill(.black, style: FillStyle(eoFill: true))
-                    .id(st.cycleStart)
-                    .transition(.opacity)
                 // the breath: a soft swell of black that reaches into the lava and draws back. iOS animates
                 // this one itself, so it keeps moving smoothly between the app's (occasional) updates
                 LavaBreath(st: st, towardLeft: cameraOnRight, thickness: h / 4.5, color: .black)
                     .frame(width: w * 0.6)
                     .position(x: (cameraOnRight ? w : 0) + (cameraOnRight ? -1 : 1) * w * 0.3, y: h * 0.5)
                     .blur(radius: h * 0.14)
+                // a second, smaller swell lower down that breathes the other way
+                LavaBreath(st: st, towardLeft: cameraOnRight, thickness: h / 7, opposite: true, color: .black)
+                    .frame(width: w * 0.5)
+                    .position(x: (cameraOnRight ? w : 0) + (cameraOnRight ? -1 : 1) * w * 0.25, y: h * 0.76)
+                    .blur(radius: h * 0.1)
             }
-            .animation(.easeInOut(duration: 1.8), value: st.cycleStart)
         }
     }
 }
