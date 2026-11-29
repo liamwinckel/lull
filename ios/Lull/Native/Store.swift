@@ -44,6 +44,10 @@ final class Store {
         }
         if let sub = products[Self.yearly]?.subscription { trialEligible = await sub.isEligibleForIntroOffer }
         premium = on
+        #if !DEBUG
+        // the widgets follow the App Store's answer directly (they stay right even if the app isn't opened)
+        if LullShared.premium != on { LullShared.premium = on; WidgetCenter.shared.reloadAllTimelines() }
+        #endif
         onChange?()
     }
 

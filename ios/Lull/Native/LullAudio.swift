@@ -202,8 +202,9 @@ final class LullAudio {
             let left = 1 - Date().timeIntervalSince(at) / 40
             synth.sleepT = Float(max(0, left))
             // faded all the way out: actually stop, so the phone isn't playing silence all night
-            if left <= 0 { sleepAt = nil; if on { setPlaying(false) }; synth.sleepT = 1; return }
-        } else { synth.sleepT = 1 }
+            // (the fade stays at zero until the sound is switched on again, so nothing swells back up)
+            if left <= 0 { sleepAt = nil; if on { setPlaying(false) }; return }
+        } else if on { synth.sleepT = 1 }
         guard on, music != "off", musicVol > 0.001 else { return }
         nextNote -= dt
         guard nextNote <= 0 else { return }

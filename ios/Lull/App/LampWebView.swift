@@ -146,8 +146,12 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
             if let s = b["url"] as? String, let url = URL(string: s), url.scheme == "https" { UIApplication.shared.open(url) }
 
         case "premium":
+            // test builds: the lamp's own state counts too (test codes, Reset test). App Store builds: only Apple's answer.
+            #if DEBUG
             let on = b["on"] as? Bool ?? false
             if on != LullShared.premium { LullShared.premium = on; WidgetCenter.shared.reloadAllTimelines() }
+            #endif
+            break
 
         case "reminder":
             Reminders.set(on: b["on"] as? Bool ?? false, hour: Int(num(b["hour"])), minute: Int(num(b["minute"])))
