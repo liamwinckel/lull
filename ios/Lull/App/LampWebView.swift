@@ -132,7 +132,6 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
                                        liqBot: b["liqBot"] as? String ?? "#3a0a12")
             if p != LullShared.palette { LullShared.palette = p; WidgetReloader.reloadSoon() }
             LiveSession.shared.palette = p
-            Haptics.shared.refresh()   // a new look often changes the sound too, which can stop the haptic engine
 
         default: break
         }

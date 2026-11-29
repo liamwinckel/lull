@@ -27,6 +27,7 @@ final class Haptics {
             guard let e = try? CHHapticEngine() else { return }
             e.playsHapticsOnly = true            // haptics only: never touches the app's audio
             e.isAutoShutdownEnabled = false      // we track stops ourselves (auto shutdown could leave it silently off)
+            // iOS stopped it (an interruption, the app stepping away...): mark it, and the next tap restarts it
             e.stoppedHandler = { _ in Task { @MainActor in Haptics.shared.running = false } }
             e.resetHandler = { Task { @MainActor in let h = Haptics.shared; h.running = false; h.starting = false; h.wake() } }
             engine = e
