@@ -133,7 +133,8 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
             }
 
         case "buy":
-            let id = (b["plan"] as? String) == "life" ? Store.lifetime : Store.yearly
+            let plan = b["plan"] as? String
+            let id = plan == "life" ? Store.lifetime : plan == "month" ? Store.monthly : Store.yearly
             Task { let r = await Store.shared.buy(id); self.run("window.__lullStoreResult && window.__lullStoreResult('buy','\(r.rawValue)')") }
 
         case "restore":

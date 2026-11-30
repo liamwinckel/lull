@@ -3,13 +3,14 @@ import UIKit
 import WidgetKit
 
 /// Lull Premium through the App Store (StoreKit 2): a yearly subscription with a free week to start,
-/// and a one-time lifetime unlock. Apple handles payment; this only asks "does this person have Premium?"
+/// a monthly subscription (no trial), and a one-time lifetime unlock. Apple handles payment; this only asks "does this person have Premium?"
 @MainActor
 final class Store {
     static let shared = Store()
     static let yearly = "com.liamwinckel.lull.premium.yearly"
+    static let monthly = "com.liamwinckel.lull.premium.monthly"
     static let lifetime = "com.liamwinckel.lull.premium.lifetime"
-    static let ids: Set<String> = [yearly, lifetime]
+    static let ids: Set<String> = [yearly, monthly, lifetime]
 
     private(set) var products: [String: Product] = [:]
     private(set) var premium = LullShared.premium      // last known answer, so the app opens unlocked straight away
@@ -91,8 +92,11 @@ final class Store {
         d["debug"] = false
         #endif
         var ps: [String: Any] = [:]
-        if let y = products[Self.yearly] { ps["year"] = ["price": y.displayPrice] }
-        if let l = products[Self.lifetime] { ps["life"] = ["price": l.displayPrice] }
+        // the plain number goes along too, so the paywall can work out "save 58%" in any currency
+        func entry(_ p: Product) -> [String: Any] { ["price": p.displayPrice, "value": NSDecimalNumber(decimal: p.price).doubleValue] }
+        if let y = products[Self.yearly] { ps["year"] = entry(y) }
+        if let m = products[Self.monthly] { ps["month"] = entry(m) }
+        if let l = products[Self.lifetime] { ps["life"] = entry(l) }
         d["products"] = ps
         let data = (try? JSONSerialization.data(withJSONObject: d)) ?? Data("{}".utf8)
         return String(decoding: data, as: UTF8.self)

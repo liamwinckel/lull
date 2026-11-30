@@ -366,6 +366,9 @@
   #pw .plan.on{background:rgba(255,255,255,.09);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--hot) 75%,transparent)}
   #pw .plan b{display:block;font-size:16px;font-weight:600}
   #pw .plan small{font-size:12px;opacity:.65}
+  #pw .plan.once{background:none;padding:8px 16px}
+  #pw .plan.once b{font-size:14px;font-weight:500;opacity:.8}
+  #pw .plan.once.on{background:rgba(255,255,255,.06)}
   #pw .plan em{font-style:normal;white-space:nowrap;flex:none;margin-left:10px;font-size:11px;font-weight:600;padding:5px 9px;border-radius:10px;background:var(--hot);color:#140808}
   #pw .cta{width:100%;border:none;border-radius:26px;padding:16px;font-size:16.5px;font-weight:600;color:#140808;
     background:linear-gradient(90deg,var(--cool),var(--hot));box-shadow:0 8px 30px color-mix(in srgb,var(--hot) 40%,transparent)}
@@ -582,8 +585,9 @@
     <li><i>↻</i>Shuffle for a fresh look anytime</li>
   </ul>
   <div class="plans">
-    <button class="plan on" data-plan="year"><div><b id="pwPlan">Yearly</b><small id="pwPrice">7 days free, then $14.99 / year</small></div><em>BEST VALUE</em></button>
-    <button class="plan" data-plan="life"><div><b>Lifetime</b><small id="pwLife">$29.99 once · yours forever</small></div></button>
+    <button class="plan on" data-plan="year"><div><b id="pwPlan">Yearly</b><small id="pwPrice">7 days free, then $19.99 / year</small></div><em id="pwSave">BEST VALUE</em></button>
+    <button class="plan" data-plan="month" id="pwMonthRow"><div><b>Monthly</b><small id="pwMonth">$3.99 / month · cancel anytime</small></div></button>
+    <button class="plan once" data-plan="life"><div><b>Or pay once</b><small id="pwLife">$29.99 · yours forever</small></div></button>
   </div>
   <button class="cta" id="pwCta">Start free trial</button>
   <button class="alt" id="pwAlt">Not now</button>
@@ -3336,7 +3340,7 @@ document.addEventListener("dblclick", e => e.preventDefault());
 function heal() {
   appEl.style.display = "none"; void appEl.offsetHeight; appEl.style.display = "";
   resize();
-  $("#ver").textContent = `Lull v74 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
+  $("#ver").textContent = `Lull v75 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
 }
 let wakeLock = null;
 async function keepAwake() { try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} }
@@ -3354,7 +3358,11 @@ const PW = (() => {
   // the free web version has no paywall at all: everything is unlocked there
   const unlocked = () => !NATIVE || (ns ? (ns.premium || (ns.debug && state() !== "none")) : state() !== "none");
   const trialOK = () => (NATIVE && ns) ? ns.trial !== false : !store.get("trialUsed", false);
-  const price = k => (ns && ns.products && ns.products[k] && ns.products[k].price) || (k === "life" ? "$29.99" : "$14.99");
+  const FALLBACK = { year: "$19.99", month: "$3.99", life: "$29.99" };
+  const price = k => (ns && ns.products && ns.products[k] && ns.products[k].price) || FALLBACK[k];
+  const value = k => (ns && ns.products && ns.products[k] && ns.products[k].value) || parseFloat(FALLBACK[k].slice(1));
+  // the monthly plan shows once the App Store offers it (and always in the sample paywall)
+  const hasMonth = () => !app() || !!(ns.products && ns.products.month);
   let plan = "year";
   const COPY = {
     welcome: ["Make the lamp <b>truly yours</b>", "Try everything free for 7 days. Cancel anytime."],
@@ -3364,16 +3372,23 @@ const PW = (() => {
   };
   // the button and price lines follow the chosen plan (and whether the free week is still available)
   function label() {
-    const t = trialOK(), y = price("year"), l = price("life");
+    const t = trialOK(), y = price("year"), m = price("month"), l = price("life");
+    if (plan === "month" && !hasMonth()) plan = "year";
+    $("#pwMonthRow").style.display = hasMonth() ? "" : "none";
     document.querySelectorAll("#pw .plan").forEach(b => b.classList.toggle("on", b.dataset.plan === plan));
     $("#pwPrice").textContent = t ? `7 days free, then ${y} / year` : `${y} / year · cancel anytime`;
-    $("#pwLife").textContent = `${l} once · yours forever`;
+    $("#pwMonth").textContent = `${m} / month · cancel anytime`;
+    $("#pwLife").textContent = `${l} · yours forever`;
+    const save = Math.round((1 - value("year") / (value("month") * 12)) * 100);
+    $("#pwSave").textContent = hasMonth() && save >= 20 ? `SAVE ${save}%` : "BEST VALUE";
     $("#pwSub").textContent = why === "welcome" ? (t ? "Try everything free for 7 days. Cancel anytime." : "Unlock every look, the design lab and live widgets.") : (COPY[why] || COPY.welcome)[1];
     if (plan === "life") { $("#pwCta").textContent = `Buy lifetime · ${l}`; $("#pwAlt").textContent = why === "welcome" ? "Not now" : "Maybe later"; }
+    else if (plan === "month") { $("#pwCta").textContent = `Subscribe · ${m} / month`; $("#pwAlt").textContent = why === "welcome" ? "Not now" : "Maybe later"; }
     else if (t) { $("#pwCta").textContent = "Start 7-day free trial"; $("#pwAlt").textContent = why === "welcome" ? "Not now" : "Maybe later"; }
     else { $("#pwCta").textContent = `Subscribe · ${y} / year`; $("#pwAlt").textContent = why === "welcome" ? "Not now" : "Maybe later"; }
     $("#pwFine").textContent = app()
-      ? `Yearly renews automatically at ${y}/year unless cancelled at least 24 hours before the end of the period. Manage or cancel anytime in Settings.`
+      ? (plan === "life" ? "One-time purchase. Shareable with your Family Sharing group."
+        : `${plan === "month" ? `Monthly renews automatically at ${m}/month` : `Yearly renews automatically at ${y}/year`} unless cancelled at least 24 hours before the end of the period. Manage or cancel anytime in Settings.`)
       : "Sample paywall for testing: nothing is charged.";
     $("#pwReset").hidden = real(); $("#pwResetDot").hidden = real();
   }
@@ -3403,6 +3418,7 @@ const PW = (() => {
     if (app()) { setBusy(true); nat("buy", { plan }); return; }
     store.set("pwSeen", true);       // Apple's purchase sheet takes it from here
     if (plan === "life") grant("life", "Lifetime unlocked · test, nothing charged");
+    else if (plan === "month") grant("sub", "Welcome to Lull Premium · test, nothing charged");
     else if (trialOK()) grant("trial", "Free trial started · test, nothing charged");
     else grant("sub", "Welcome to Lull Premium · test, nothing charged");
   });

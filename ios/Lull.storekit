@@ -31,7 +31,7 @@
         {
           "adHocOffers": [],
           "codeOffers": [],
-          "displayPrice": "14.99",
+          "displayPrice": "19.99",
           "familyShareable": true,
           "groupNumber": 1,
           "internalID": "61234568",
@@ -50,6 +50,26 @@
           "productID": "com.liamwinckel.lull.premium.yearly",
           "recurringSubscriptionPeriod": "P1Y",
           "referenceName": "Lull Premium Yearly",
+          "subscriptionGroupID": "21345678",
+          "type": "RecurringSubscription"
+        },
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "3.99",
+          "familyShareable": true,
+          "groupNumber": 2,
+          "internalID": "61234570",
+          "localizations": [
+            {
+              "description": "Every look, the lamp design lab and live widgets.",
+              "displayName": "Lull Premium Monthly",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "com.liamwinckel.lull.premium.monthly",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "Lull Premium Monthly",
           "subscriptionGroupID": "21345678",
           "type": "RecurringSubscription"
         }
