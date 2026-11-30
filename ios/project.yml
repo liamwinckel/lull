@@ -48,6 +48,7 @@ targets:
         UIRequiresFullScreen: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [audio]
+        ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
         NSHealthShareUsageDescription: Lull can read your mindful minutes to show your progress.
         NSHealthUpdateUsageDescription: Lull saves your completed sessions to Apple Health as Mindful Minutes.
