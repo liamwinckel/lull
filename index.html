@@ -265,7 +265,8 @@
   .sess i{position:absolute;border-radius:50%;filter:blur(1px)}
   .sess.run{box-shadow:inset 0 0 0 2px #fff}
   #dimmer{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:4;transition:opacity .6s ease}
-  #controls,#sheet,#toast{z-index:6}
+  #controls,#sheet{z-index:6}
+  #toast{z-index:60}
   #vpick.show{pointer-events:auto}
   #vpanel{position:absolute;right:14px;top:calc(env(safe-area-inset-top) + 64px);bottom:calc(env(safe-area-inset-bottom) + 96px);width:92px;
     display:flex;flex-direction:column;gap:10px;padding:10px;box-sizing:border-box;border-radius:30px;
@@ -370,6 +371,12 @@
     background:linear-gradient(90deg,var(--cool),var(--hot));box-shadow:0 8px 30px color-mix(in srgb,var(--hot) 40%,transparent)}
   #pw .alt{width:100%;border:none;background:none;color:#fff;opacity:.75;font-size:14px;padding:12px 0 4px}
   #pw .fine{text-align:center;font-size:11px;opacity:.45;line-height:1.6;margin-top:8px}
+  .prem{margin-top:14px;padding-top:6px;border-top:1px solid rgba(255,255,255,.1)}
+  .prem b{font-size:13px;font-weight:600;opacity:.8}
+  .premb{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+  .premb button{border:none;border-radius:14px;padding:8px 12px;font:inherit;font-size:12.5px;color:#fff;background:rgba(255,255,255,.1)}
+  .premb #premGo{color:#140808;background:var(--hot,#ffb347);font-weight:600}
+  .nonative .prem{display:none}
   #pw .pwcode{display:none;gap:8px;margin-top:10px}
   #pw .pwcode.show{display:flex}
   #pw .pwcode input{flex:1;min-width:0;border:none;border-radius:16px;padding:12px 14px;font:inherit;font-size:16px;letter-spacing:.12em;text-transform:uppercase;color:#fff;background:rgba(255,255,255,.1);outline:none;-webkit-user-select:text;user-select:text}
@@ -454,6 +461,10 @@
         <button data-t="chime">Chime</button><button data-t="glass">Glass</button><button data-t="soft">Soft</button>
       </div>
     </div></div>
+    <div class="prem" id="prem">
+      <div class="row"><span>Lull Premium</span><b id="premState">Free</b></div>
+      <div class="premb"><button id="premGo">Unlock Premium</button><button id="premRestore">Restore purchases</button><button id="premCode">Have a code?</button><button id="premReset">Reset test</button></div>
+    </div>
     <div class="hint" id="ver" style="margin:10px 0 0;font-size:10px;opacity:.3"></div>
   </section>
 
@@ -3326,7 +3337,7 @@ document.addEventListener("dblclick", e => e.preventDefault());
 function heal() {
   appEl.style.display = "none"; void appEl.offsetHeight; appEl.style.display = "";
   resize();
-  $("#ver").textContent = `Lull v73 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
+  $("#ver").textContent = `Lull v74 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
 }
 let wakeLock = null;
 async function keepAwake() { try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} }
@@ -3334,6 +3345,7 @@ async function keepAwake() { try { if (navigator.wakeLock) wakeLock = await navi
 /* ---------- Lull Premium: a sample free-trial paywall (no real purchases yet) ---------- */
 const PW = (() => {
   const el = $("#pw"); let why = "", onClose = null, busy = false;
+  if (!NATIVE) document.documentElement.classList.add("nonative");
   // In the iPhone app, Premium comes from the App Store (the app sends its state). On the web there's no
   // App Store, so the paywall stays a sample that remembers its choice on this device.
   let ns = null;                                                 // App Store state from the app
@@ -3369,6 +3381,10 @@ const PW = (() => {
   document.querySelectorAll("#pw .plan").forEach(b => b.addEventListener("click", () => { plan = b.dataset.plan; label(); }));
   function sync() {
     const on = unlocked();
+    const st = (NATIVE && ns && ns.premium) ? "Premium · active" : on ? (NATIVE ? "Premium · test unlock" : "Premium") : "Free";
+    $("#premState").textContent = st;
+    $("#premGo").hidden = on; $("#premReset").hidden = real() || (!on && state() === "none");
+    $("#premCode").hidden = on && real();
     document.querySelectorAll('.card[data-card="lamp"],.card[data-card="presets"]').forEach(c => c.classList.toggle("locked", !on));
     nat("premium", { on });
   }
@@ -3426,6 +3442,10 @@ const PW = (() => {
     e.preventDefault(); const u = a.getAttribute("href");
     if (NATIVE) nat("open", { url: u }); else window.open(u, "_blank", "noopener");
   }));
+  $("#premGo").addEventListener("click", () => show("presets"));
+  $("#premRestore").addEventListener("click", () => { if (NATIVE && ns) { nat("restore"); showToast("Checking the App Store…"); } else showToast("Nothing to restore here"); });
+  $("#premCode").addEventListener("click", () => { if (real()) { nat("redeem"); return; } show("presets"); $("#pwCode").classList.add("show"); setTimeout(() => $("#pwCodeIn").focus(), 300); });
+  $("#premReset").addEventListener("click", () => { store.set("premium", "none"); store.set("trialUsed", false); store.set("pwSeen", false); sync(); showToast(ns && ns.premium ? "Test unlock cleared · a test-store purchase is still active (clear it in Xcode)" : "Test reset: Premium locked again"); });
   $("#pwReset").addEventListener("click", () => { store.set("premium", "none"); store.set("trialUsed", false); store.set("pwSeen", false); sync(); showToast("Test reset: Premium locked again"); show("welcome"); });
   // any tap on a locked card's controls opens the paywall instead (browsing tabs and categories still works)
   const FREE = "#presetTabs,#catPick,#catGrid,.grab";
