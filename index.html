@@ -570,8 +570,7 @@
   <div class="h">Drag to stir · Tap a blob to split it<br>Headphones recommended</div>
 </div>
 
-<div id="pw" aria-hidden="true" role="dialog" aria-label="Lull Premium"><div class="pwin">
-  <button class="pwx" id="pwX" aria-label="Close"><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+<div id="pw" aria-hidden="true" role="dialog" aria-label="Lull Premium"><button class="pwx" id="pwX" aria-label="Close"><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12"/></svg></button><div class="pwin">
   <div class="pwk">Lull Premium</div>
   <h2 id="pwTitle">Make the lamp <b>truly yours</b></h2>
   <p class="pwsub" id="pwSub">Try everything free for 7 days. Cancel anytime.</p>
@@ -3401,8 +3400,8 @@ const PW = (() => {
   function grant(kind, msg) { store.set("premium", kind); if (kind === "trial") store.set("trialUsed", true); sync(); hide(); showToast(msg); }
   $("#pwCta").addEventListener("click", () => {
     if (busy) return;
-    store.set("pwSeen", true);
-    if (app()) { setBusy(true); nat("buy", { plan }); return; }       // Apple's purchase sheet takes it from here
+    if (app()) { setBusy(true); nat("buy", { plan }); return; }
+    store.set("pwSeen", true);       // Apple's purchase sheet takes it from here
     if (plan === "life") grant("life", "Lifetime unlocked · test, nothing charged");
     else if (trialOK()) grant("trial", "Free trial started · test, nothing charged");
     else grant("sub", "Welcome to Lull Premium · test, nothing charged");
@@ -3413,7 +3412,7 @@ const PW = (() => {
   window.__lullStoreResult = (kind, r) => {
     setBusy(false); label();
     if (kind === "buy") {
-      if (r === "success") { hide(); showToast("Welcome to Lull Premium"); }
+      if (r === "success") { store.set("pwSeen", true); hide(); showToast("Welcome to Lull Premium"); }
       else if (r === "pending") { hide(); showToast("Waiting for approval · Premium unlocks once it's approved"); }
       else if (r === "failed") showToast("The purchase didn't go through. Please try again.");
     } else if (kind === "restore") {
