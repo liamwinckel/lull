@@ -390,7 +390,17 @@
   .card.locked .pwlock{display:flex}
   .pwlock{display:none;align-items:center;justify-content:center;gap:7px;margin:0 0 10px;padding:9px 12px;border-radius:14px;border:none;width:100%;
     font-size:12.5px;font-weight:600;color:#fff;background:linear-gradient(90deg,color-mix(in srgb,var(--cool) 40%,rgba(255,255,255,.08)),color-mix(in srgb,var(--hot) 40%,rgba(255,255,255,.08)))}
-  .card.locked .lockable{opacity:.5;filter:saturate(.6)}
+  /* Premium items: a small lock or PRO tag; tapping them starts a 10-second live preview */
+  .nopro #chips .chip.pm .sw,.nopro .frame.pm{position:relative}
+  .nopro #chips .chip.pm .sw::after,.nopro .frame.pm::after{content:"";position:absolute;right:3px;top:3px;width:15px;height:15px;border-radius:50%;
+    background:rgba(10,6,10,.75) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round'%3E%3Crect x='6' y='11' width='12' height='9' rx='2'/%3E%3Cpath d='M8.5 11V8a3.5 3.5 0 0 1 7 0v3'/%3E%3C/svg%3E") center/9px no-repeat}
+  .nopro .row.pm>span:first-of-type::after{content:"PRO";margin-left:6px;font-size:9px;font-weight:700;letter-spacing:.06em;padding:2px 5px;border-radius:6px;vertical-align:1px;background:var(--hot);color:#140808}
+  #pvPill{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 10px);z-index:55;display:flex;align-items:center;gap:10px;padding:7px 8px 7px 16px;border-radius:30px;
+    background:rgba(16,10,16,.78);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.12);color:#fff;font-size:13px;white-space:nowrap;
+    opacity:0;pointer-events:none;transform:translate(-50%,-14px);transition:opacity .4s ease,transform .5s cubic-bezier(.2,.9,.2,1)}
+  #pvPill.show{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
+  #pvPill b{font-variant-numeric:tabular-nums}
+  #pvPill button{border:none;border-radius:20px;padding:7px 13px;font:inherit;font-weight:650;color:#140808;background:linear-gradient(90deg,var(--hot),var(--cool))}
 </style>
 </head>
 <body>
@@ -473,7 +483,7 @@
 
   <section class="card" data-card="lamp">
     <div class="chead"><span>Design</span><span>shape, finish and saved lamps</span></div>
-    <button class="pwlock" data-pw="design">🔒 Premium · Unlock the design lab</button>
+    <button class="pwlock" data-pw="design">✦ Premium · tap any lamp to try it for 10 seconds</button>
     <div class="frames lockable" id="frameList"></div>
     <div class="chead" style="margin-top:14px"><span>Lamp lab</span><span>tweak anything · hold a saved lamp to delete</span></div>
     <div class="labh">Finish</div>
@@ -542,7 +552,7 @@
   <section class="card" data-card="presets">
     <div class="phead">
       <button class="shuffle" id="shuffleBtn" aria-label="Shuffle a random look"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3.5c2 0 3.2.9 4.3 2.6l2.4 4.8c1.1 1.7 2.3 2.6 4.3 2.6H21M17.5 14l3.5 3-3.5 3M3 17h3.5c1.3 0 2.3-.4 3.1-1.1M13.4 8.1c.8-.7 1.8-1.1 3.1-1.1H21M17.5 4l3.5 3-3.5 3"/></svg></button>
-      <button class="pwlock" data-pw="presets">🔒 Premium · Unlock every look</button>
+      <button class="pwlock" data-pw="presets">✦ Premium · tap any look to try it for 10 seconds</button>
       <div class="chead"><span>Presets</span><span id="presetHint">a library of looks · tap to try one</span></div>
       <div class="seg two" id="presetTabs"><button data-p="lib">Library</button><button data-p="mine">My presets</button></div>
       <button class="catpick" id="catPick" aria-expanded="false"><i id="catSw"></i><span id="catName">All looks</span><em id="catCount"></em><b aria-hidden="true"></b></button>
@@ -573,6 +583,7 @@
   <div class="h">Drag to stir · Tap a blob to split it<br>Headphones recommended</div>
 </div>
 
+<div id="pvPill" aria-live="polite"><span>Previewing Premium · <b id="pvSec">10</b>s</span><button id="pvGo">Keep it</button></div>
 <div id="pw" aria-hidden="true" role="dialog" aria-label="Lull Premium"><button class="pwx" id="pwX" aria-label="Close"><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12"/></svg></button><div class="pwin">
   <div class="pwk">Lull Premium</div>
   <h2 id="pwTitle">Make the lamp <b>truly yours</b></h2>
@@ -1245,7 +1256,7 @@ function renderFrames() {
   framesKey = key; box.innerHTML = "";
   for (const F0 of [...FRAMES, ...myLamps]) {
     const F = F0.id === frameId ? curFrame() : F0, mine = F0.id.startsWith("my");
-    const b = document.createElement("button"); b.className = "frame" + (mine ? " mine" : ""); b.dataset.id = F0.id;
+    const b = document.createElement("button"); b.className = "frame" + (mine ? " mine" : "") + (window.__lullFreeFrame && !window.__lullFreeFrame(F0.id) ? " pm" : ""); b.dataset.id = F0.id;
     b.setAttribute("aria-label", F.name + " lamp");
     const L = 66, geo = { cx: 22, top: 4, L, gT: 4 + F.cap * L, gB: 4 + (F.cap + F.glass) * L, hwMax: Math.min(F.wk > 1.2 ? 15 : 11, F.glass * L * 0.21 * F.wk), bottom: 4 + L };
     b.innerHTML = `${thumbImg(frameSVG(F, geo, { id: "t", thumb: true, hot: th.hot, liqTop: th.liqTop, liqBot: th.liqBot }), 44, 74)}<span>${F0.name}</span>`;
@@ -2396,7 +2407,8 @@ function renderChips() {
   const box = $("#chips"); box.innerHTML = "";
   [...THEMES.map(x => x.id), "custom"].forEach(id => {
     const th = themeById(id);
-    const b = document.createElement("button"); b.className = "chip" + (id === themeId ? " on" : "");
+    const b = document.createElement("button"); b.className = "chip" + (id === themeId ? " on" : "") + (window.__lullFreeTheme && !window.__lullFreeTheme(id) ? " pm" : "");
+    b.dataset.theme = id;
     b.innerHTML = `<div class="sw" style="background:linear-gradient(to top,${th.liqBot},${th.liqTop})">
       <i style="width:46%;height:46%;left:14%;top:44%;background:radial-gradient(circle at 40% 35%,${th.hot},${th.cool})"></i>
       <i style="width:30%;height:30%;left:56%;top:14%;background:radial-gradient(circle at 40% 35%,${th.hot},${th.cool})"></i>
@@ -3340,7 +3352,7 @@ document.addEventListener("dblclick", e => e.preventDefault());
 function heal() {
   appEl.style.display = "none"; void appEl.offsetHeight; appEl.style.display = "";
   resize();
-  $("#ver").textContent = `Lull v75 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
+  $("#ver").textContent = `Lull v76 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
 }
 let wakeLock = null;
 async function keepAwake() { try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} }
@@ -3367,6 +3379,8 @@ const PW = (() => {
   const COPY = {
     welcome: ["Make the lamp <b>truly yours</b>", "Try everything free for 7 days. Cancel anytime."],
     presets: ["Every look, <b>unlocked</b>", "The full preset library, shuffle, and your own saved looks."],
+    looks:   ["Keep this <b>look</b>", "60+ looks, liquid metal, neon halos, glass wax and your own colours."],
+    back:    ["You keep coming <b>back</b>", "Make it yours: every look, the lamp design lab and live widgets."],
     widgets: ["Lava on your <b>Home Screen</b>", "Live, moving lava widgets in your lamp's colours, full screen or as a little lamp."],
     design:  ["Design <b>your own lamp</b>", "Finishes, caps, bases and proportions: build a lamp that's only yours."],
   };
@@ -3400,6 +3414,8 @@ const PW = (() => {
     $("#premGo").hidden = on; $("#premReset").hidden = real() || (!on && state() === "none");
     $("#premCode").hidden = on && real();
     document.querySelectorAll('.card[data-card="lamp"],.card[data-card="presets"]').forEach(c => c.classList.toggle("locked", !on));
+    document.documentElement.classList.toggle("nopro", !on);
+    if (typeof renderChips === "function") { renderChips(); framesKey = ""; renderFrames(); }
     nat("premium", { on });
   }
   function show(kind) {
@@ -3462,23 +3478,89 @@ const PW = (() => {
   $("#premCode").addEventListener("click", () => { if (real()) { nat("redeem"); return; } show("presets"); $("#pwCode").classList.add("show"); setTimeout(() => $("#pwCodeIn").focus(), 300); });
   $("#premReset").addEventListener("click", () => { store.set("premium", "none"); store.set("trialUsed", false); store.set("pwSeen", false); sync(); showToast(ns && ns.premium ? "Test unlock cleared · a test-store purchase is still active (clear it in Xcode)" : "Test reset: Premium locked again"); });
   $("#pwReset").addEventListener("click", () => { store.set("premium", "none"); store.set("trialUsed", false); store.set("pwSeen", false); sync(); showToast("Test reset: Premium locked again"); show("welcome"); });
-  // any tap on a locked card's controls opens the paywall instead (browsing tabs and categories still works)
-  const FREE = "#presetTabs,#catPick,#catGrid,.grab";
+  /* ---- Premium previews: free users can try any Premium look live for 10 seconds, then it returns to how it was ---- */
+  const FREE_THEMES = new Set(["classic", "ocean", "sunset", "midnight", "forest"]);
+  const FREE_FRAMES = new Set(["classic", "rocket", "globe"]);
+  const PREM_SLIDERS = new Set(["metal", "trans", "drift", "glow"]);
+  const PREVIEW_S = 10;
+  let pv = null;                      // { snap, active, kind, left, timer }
+  const pill = $("#pvPill");
+  function previewStart(kind) {
+    if (unlocked()) return;
+    if (pv) { pv.kind = kind; return; }                    // already previewing: keep the original look to return to
+    pv = { snap: PRESET_KEYS(), active: activePreset, kind, left: PREVIEW_S };
+    $("#pvSec").textContent = pv.left; pill.classList.add("show");
+    pv.timer = setInterval(() => {
+      if (!pv) return;
+      pv.left--; $("#pvSec").textContent = Math.max(0, pv.left);
+      if (pv.left <= 0) { const k = pv.kind; previewEnd(); show(k, "preview"); }
+    }, 1000);
+  }
+  function previewEnd(keep) {
+    if (!pv) return;
+    clearInterval(pv.timer); pill.classList.remove("show");
+    const p = pv; pv = null;
+    if (keep) return;
+    applyPreset({ name: p.active || "", s: p.snap });
+    activePreset = p.active; store.set("activePreset", p.active); markActive();
+    showToast("Preview over · it's yours with Premium");
+  }
+  $("#pvGo").addEventListener("click", () => {
+    if (!pv) return;
+    clearInterval(pv.timer);
+    show(pv.kind, "preview");
+    onClose = () => previewEnd(unlocked());                 // bought it: keep the look; closed: put it back
+  });
+  window.__lullFreeTheme = id => unlocked() || FREE_THEMES.has(id);
+  window.__lullFreeFrame = id => unlocked() || FREE_FRAMES.has(id) || String(id).startsWith("my");
+  // mark the Premium sliders once (a small PRO tag next to their name)
+  PREM_SLIDERS.forEach(id => { const r = document.getElementById(id); r && r.closest(".row") && r.closest(".row").classList.add("pm"); });
+  // taps in the settings: free things just work, Premium things start a preview, saving and shuffling open the paywall
   const guard = e => {
     if (unlocked()) return;
-    const card = e.target.closest('.card[data-card="lamp"],.card[data-card="presets"]'); if (!card) return;
-    if (e.target.closest(FREE)) return;
-    if (!e.target.closest("button,input,select,form,.tile,.frame,[data-id]")) return;
-    const range = e.target.matches('input[type="range"]');
-    if (e.type === "touchstart" && !range) return;          // let the tap become a click (that's where the paywall opens)
-    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+    const t = e.target;
+    const first = e.type === "pointerdown" || e.type === "click";
+    // colours: the free looks work; the rest (and custom colours) preview
+    const chip = t.closest("#chips .chip");
+    if (chip) { if (e.type === "click" && !FREE_THEMES.has(chip.dataset.theme)) previewStart("looks"); return; }
+    if (t.closest(".cbtn,#liqs button")) { if (first) previewStart("looks"); return; }
+    // Premium sliders preview while you drag
+    if (t.matches('input[type="range"]') && PREM_SLIDERS.has(t.id)) { if (e.type === "pointerdown" || e.type === "input") previewStart("looks"); return; }
+    const card = t.closest('.card[data-card="lamp"],.card[data-card="presets"]'); if (!card) return;
+    if (t.closest(".pwlock")) { if (e.type === "click") { e.preventDefault(); e.stopPropagation(); show(card.dataset.card === "lamp" ? "design" : "presets"); } return; }
+    if (t.closest("#presetTabs,#catPick,#catGrid,.grab")) return;      // browsing is free
     const kind = card.dataset.card === "lamp" ? "design" : "presets";
-    if (range ? e.type === "pointerdown" : (e.type === "click" || e.type === "submit")) show(kind);
+    // saving your own lamps and presets, and shuffle, are Premium: straight to the paywall
+    const save = t.closest("#presetForm,#lampForm,.tile.add,#shuffleBtn");
+    if (save) {
+      if (!(t.closest("button,input,select,form,.tile"))) return;
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      if (e.type === "click" || e.type === "submit") show(kind);
+      return;
+    }
+    // lamps: the free shapes just work, the rest preview; presets and the design lab preview
+    const frame = t.closest(".frame");
+    if (frame && FREE_FRAMES.has(frame.dataset.id)) return;
+    if (!t.closest("button,input,select,.tile,.frame,[data-id]")) return;
+    if (first || e.type === "input") previewStart(kind);
   };
-  ["pointerdown", "touchstart", "mousedown", "click", "input", "change", "submit", "contextmenu"].forEach(t => $("#sheet").addEventListener(t, guard, { capture: true, passive: false }));
+  ["pointerdown", "click", "input", "change", "submit"].forEach(t => $("#sheet").addEventListener(t, guard, { capture: true, passive: false }));
+  // a Premium look left over (e.g. after a trial ended) goes back to a free one
+  if (NATIVE) setTimeout(() => { if (!unlocked() && !FREE_THEMES.has(themeId)) applyTheme("classic"); }, 1500);
+  /* ---- the paywall comes back once, on the third day someone uses Lull ---- */
+  function countDay() {
+    const d = new Date().toDateString();
+    if (store.get("lastDay", "") === d) return;
+    store.set("lastDay", d); store.set("days", store.get("days", 0) + 1);
+  }
   sync();
   window.__lullPremium = kind => show(kind || "widgets");
-  return { show, sync, unlocked, maybeWelcome() { if (!store.get("pwSeen", false) && !unlocked()) setTimeout(() => show("welcome"), 250); } };
+  return { show, sync, unlocked, maybeWelcome() {
+    countDay();
+    if (unlocked()) return;
+    if (!store.get("pwSeen", false)) setTimeout(() => show("welcome"), 250);
+    else if (store.get("days", 0) >= 3 && !store.get("pwBackSeen", false)) { store.set("pwBackSeen", true); setTimeout(() => show("back"), 1200); }
+  } };
 })();
 $("#start").addEventListener("click", () => {
   if (started) return;
