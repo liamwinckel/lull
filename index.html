@@ -3960,7 +3960,9 @@ const LW = (() => {
     setTimeout(() => { prepare(name, ch ? { y: cy, h: ch } : null); canvas.classList.remove("fade"); }, 380);
     return 1;
   };
-  window.__lullChoreoGo = D => { if (run) { run.t0 = performance.now(); run.D = D || 3; } };
+  // D: real seconds until the clip's key-photo moment. iOS plays a Live Photo wallpaper up to that moment and then
+  // fades to the still, so every take lands on its key frame right there and simply holds it after
+  window.__lullChoreoGo = D => { if (run) { run.t0 = performance.now(); run.D = D || 2.7; } };
   window.__lullChoreoEnd = () => {
     if (!run && !saved) return;
     canvas.classList.add("fade");
@@ -4050,6 +4052,8 @@ const LW = (() => {
   }
   function close() { el.classList.remove("show"); el.setAttribute("aria-hidden", "true"); cancelAnimationFrame(raf); raf = 0; }
   $("#lwX").addEventListener("click", close);
+  // keep touches inside the picker (so its row of presets scrolls, and nothing stirs the lava behind it)
+  ["pointerdown", "pointermove", "pointerup", "touchstart", "touchmove", "touchend"].forEach(t => el.addEventListener(t, e => e.stopPropagation()));
   el.addEventListener("click", e => { if (e.target === el) close(); });
   $("#lwGo").addEventListener("click", () => {
     close();

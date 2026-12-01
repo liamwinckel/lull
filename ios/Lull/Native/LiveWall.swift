@@ -25,6 +25,9 @@ final class LiveWall {
     private let fps = 60.0               // like the Live Photos iOS accepts as moving wallpapers: 1 s at 60 fps
     private let clipSeconds = 1.0
     private let stillAt = 0.5
+    // A scripted take's key-photo moment. iOS plays a Live Photo wallpaper only up to this marker, then fades to the
+    // photo, so the take lands on its key frame here (and that frame is the photo): the fade is seamless.
+    private let scriptedStillAt = 0.9
     private let slow = 1.0 / 3.0          // a gentle time-lapse: ~3 s of lava packed into the 1 s clip, so iOS sees real motion
     private let ci = CIContext(options: [.useSoftwareRenderer: false])
 
@@ -42,10 +45,9 @@ final class LiveWall {
         let preset = Self.presets.contains(preset) ? preset : "lamp"
 
         // 1 second (the length of the camera metadata template iOS accepts). "My lamp": key photo at the middle, where
-        // the template's still marker is. A scripted take builds to a composed key frame at its end: that's the photo,
-        // so when the clip finishes on the Lock Screen it rests on exactly the picture it ends with.
+        // the template's still marker is. A scripted take builds to a composed key frame at 0.9 s and the marker is
+        // moved there, so the Lock Screen plays the whole take and rests on exactly the picture it ends with.
         let clip = clipSeconds
-        let total = Int((clip * fps).rounded())
 
         onState?("filming")
         await run(web, "window.__lullCapture && window.__lullCapture(true,'wall')")
@@ -55,22 +57,23 @@ final class LiveWall {
         if preset != "lamp" {
             scripted = await eval(web, String(format: "window.__lullChoreo ? window.__lullChoreo('%@', %.2f, %.2f) : 0", preset, cropY, cropH)) == 1
         }
-        stillFrame = scripted ? total - 1 : Int((stillAt * fps).rounded())
+        let still = scripted ? scriptedStillAt : stillAt
+        stillFrame = Int((still * fps).rounded())
         // let the controls fade away (and a scripted take swap in its first frame, out of sight)
         try? await Task.sleep(nanoseconds: scripted ? 850_000_000 : 650_000_000)
-        if scripted { await run(web, String(format: "window.__lullChoreoGo && window.__lullChoreoGo(%.3f)", clip / slow)) }
+        if scripted { await run(web, String(format: "window.__lullChoreoGo && window.__lullChoreoGo(%.3f)", still / slow)) }
         let id = UUID().uuidString
         let tmp = FileManager.default.temporaryDirectory
         let raw = tmp.appendingPathComponent("lull-raw-\(id).mov")
         let filmed = await film(web, to: raw, seconds: clip)
         await run(web, "window.__lullCapture && window.__lullCapture(false); window.__lullChoreoEnd && window.__lullChoreoEnd()")
-        guard let still = filmed else { onState?("failed"); return }
+        guard let keyFrame = filmed else { onState?("failed"); return }
 
         onState?("saving")
         let movie = tmp.appendingPathComponent("lull-\(id).mov"), photo = tmp.appendingPathComponent("lull-\(id).heic")
-        let okMovie = await compose(video: raw, id: id, to: movie)
+        let okMovie = await compose(video: raw, id: id, to: movie, stillAt: scripted ? still : nil)
         try? FileManager.default.removeItem(at: raw)
-        guard okMovie, writePhoto(still, id: id, to: photo) else { onState?("failed"); return }
+        guard okMovie, writePhoto(keyFrame, id: id, to: photo) else { onState?("failed"); return }
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 let r = PHAssetCreationRequest.forAsset()
@@ -146,7 +149,7 @@ final class LiveWall {
 
     // MARK: 2 — the final movie: our video + the camera's metadata tracks + our content identifier
 
-    private func compose(video: URL, id: String, to out: URL) async -> Bool {
+    private func compose(video: URL, id: String, to out: URL, stillAt marker: Double? = nil) async -> Bool {
         try? FileManager.default.removeItem(at: out)
         let vAsset = AVURLAsset(url: video)
         guard let vTrack = try? await vAsset.loadTracks(withMediaType: .video).first,
@@ -208,7 +211,7 @@ final class LiveWall {
         await writer.finishWriting()
         guard writer.status == .completed else { return false }
         if let t = template {
-            let ok = await Task.detached(priority: .userInitiated) { LiveMux.addTemplateTracks(from: t, to: out) }.value
+            let ok = await Task.detached(priority: .userInitiated) { LiveMux.addTemplateTracks(from: t, to: out, stillAt: marker) }.value
             guard ok else { return false }
         }
         return true
