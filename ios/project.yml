@@ -50,6 +50,7 @@ targets:
         UIBackgroundModes: [audio]
         ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
+        CADisableMinimumFrameDurationOnPhone: true
         NSPhotoLibraryAddUsageDescription: Lull saves your lava to Photos as a Live Photo, so you can set it as your wallpaper.
         NSHealthShareUsageDescription: Lull can read your mindful minutes to show your progress.
         NSHealthUpdateUsageDescription: Lull saves your completed sessions to Apple Health as Mindful Minutes.

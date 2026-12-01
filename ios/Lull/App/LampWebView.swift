@@ -94,6 +94,9 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
             sendLockArt()
             // Live Photo wallpaper: progress back to the lamp (filming / saving / saved / denied / failed)
             LiveWall.shared.onState = { [weak self] st in self?.run("window.__lullWall && window.__lullWall('\(st)')") }
+            #if DEBUG
+            run("window.__lullMetalDev && window.__lullMetalDev()")   // debug builds: show the Metal lamp preview button
+            #endif
             // sound switched natively (island button, sleep timer): keep the lamp's sound switch in step
             LullAudio.shared.onPlayingChanged = { [weak self] on in self?.run("window.__lullSetSound && window.__lullSetSound(\(on))") }
 
@@ -137,6 +140,18 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
             let ok = Store.shared.premium
             #endif
             if ok, let w = webView { Task { await LiveWall.shared.save(from: w) } }
+
+        case "metal":
+            // debug-only proof of concept: the lamp drawn natively with Metal, on top of the web lamp
+            #if DEBUG
+            guard let w = webView, !w.subviews.contains(where: { $0 is MetalLampOverlay }),
+                  let ov = MetalLampOverlay(frame: w.bounds, payload: b) else { break }
+            ov.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            ov.onShowWeb = { [weak self] web in self?.run("window.__lullHold = \(!web)") }
+            ov.onClose = { [weak self] in self?.run("window.__lullHold = false") }
+            w.addSubview(ov)
+            run("window.__lullHold = true")   // the web lamp rests while Metal draws, so they don't share the GPU
+            #endif
 
         case "chime":
             LullAudio.shared.chime()

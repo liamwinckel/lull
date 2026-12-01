@@ -483,7 +483,7 @@
     <div class="prem" id="lockArt" style="display:none">
       <div class="row"><span>Lock Screen lava</span><b id="laState">Wallpaper</b></div>
       <div class="hint" style="margin:0 0 8px;font-size:11.5px;opacity:.6">Saves the look you have on now to Photos as a Live Photo. Set it as your wallpaper and it swirls each time you wake your phone.</div>
-      <div class="premb"><button id="laWall">Save as wallpaper</button><button id="laGo">Show while playing</button><button id="laRefresh">Film my current look</button></div>
+      <div class="premb"><button id="laWall">Save as wallpaper</button><button id="laGo">Show while playing</button><button id="laRefresh">Film my current look</button><button id="mtlGo" style="display:none">Metal preview (dev)</button></div>
     </div>
     <div class="prem" id="prem">
       <div class="row"><span>Lull Premium</span><b id="premState">Free</b></div>
@@ -2001,6 +2001,7 @@ function applyRes() {
   gl.viewport(0, 0, canvas.width, canvas.height);
 }
 function frame(now) {
+  if (window.__lullHold) { last = now; requestAnimationFrame(frame); return; }   // the Metal preview is drawing instead
   const raw = Math.min(0.1, (now - last) / 1000); last = now;
   // even out frame-to-frame timing so a hiccup doesn't become a visible jerk
   dtS += (Math.min(raw, 0.05) - dtS) * (raw > dtS ? 0.25 : 0.5); const rdt0 = dtS;
@@ -3616,6 +3617,16 @@ const PW = (() => {
       failed: "Couldn't save the wallpaper · try again" }[s];
     if (msg) showToast(msg, 4000);
   };
+  // debug builds: open the native Metal lamp with this exact look and these blobs, to compare
+  window.__lullMetalDev = () => { $("#mtlGo").style.display = ""; };
+  $("#mtlGo").addEventListener("click", () => {
+    closeSheet();
+    const live = blobs.filter(b => !b.p && !b.dying);
+    setTimeout(() => nat("metal", { W, H, t, speed: ex.speed, wobble: ex.wobble, amount, absorb,
+      hot: tone(cur.hot), cool: tone(cur.cool), liqTop: [...cur.liqTop], liqBot: [...cur.liqBot],
+      warm: ex.warm, glow: ex.glow, vig: ex.vig, metal: ex.metal, light, shadow, trans, depth: dDepth, mode: dBulb,
+      blobs: live.map(b => [b.x, b.y, b.vx, b.vy, b.r, b.tr, b.heat, b.seed]) }), 350);
+  });
   wall.addEventListener("click", () => {
     if (!PW.unlocked()) return PW.show("lock");
     closeSheet(); nat("wallpaper", {});
