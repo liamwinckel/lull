@@ -6,23 +6,27 @@ import UIKit
 import UniformTypeIdentifiers
 import WebKit
 
-/// "Save as wallpaper" (Premium): films a few seconds of the user's lava, full screen, and saves it to Photos
-/// as a Live Photo. Set as the Lock Screen wallpaper, it swirls each time the phone wakes, then rests on the still.
-/// The still is also a sharp, full-resolution photo, so it works as a static or spatial-scene wallpaper too.
+/// "Save as wallpaper" (Premium): films the user's lava and saves it to Photos as a Live Photo that iOS will
+/// accept as a *moving* Lock Screen wallpaper.
 ///
-/// A Live Photo is a photo + a short .mov tied together by a shared content identifier:
-///  - the photo carries it in its MakerApple dictionary (key "17")
-///  - the movie carries it as QuickTime metadata, plus a timed "still-image-time" marker on the key frame.
+/// iOS only allows motion on wallpaper Live Photos that look like they came from the iPhone camera:
+///  - a 1080 × 1920 movie, and
+///  - the camera's timed metadata tracks (live-photo-info, still-image-time) alongside the video.
+/// We can't write live-photo-info ourselves (it's a private format), so the app carries a template: a Live Photo
+/// movie shot on Liam's own iPhone (`LiveTemplate.mov`). Its metadata tracks are copied into our movie, our
+/// lava replaces its picture, and the clip is the template's length. The photo is a HEIC tagged with the same id.
 @MainActor
 final class LiveWall {
     static let shared = LiveWall()
     private(set) var busy = false
     var onState: ((String) -> Void)?
 
-    private let width: CGFloat = 1080
-    private let captureSeconds = 2.6      // real time filmed…
-    private let stretch = 1.25            // …played back a little slower, so the motion reads as calm (and wallpaper-friendly)
+    private let size = CGSize(width: 1080, height: 1920)
+    private let fps = 30.0
+    private let slow = 1.25               // played back a little slower than filmed, so the motion reads as calm
     private let ci = CIContext(options: [.useSoftwareRenderer: false])
+
+    private var template: URL? { Bundle.main.url(forResource: "LiveTemplate", withExtension: "mov") }
 
     func save(from web: WKWebView) async {
         guard !busy else { return }
@@ -31,109 +35,157 @@ final class LiveWall {
         let auth = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard auth == .authorized || auth == .limited else { onState?("denied"); return }
 
+        // the clip runs as long as the template's camera metadata (an iPhone Live Photo is ~1.5–3 s)
+        var clip = 2.5
+        if let t = template, let d = try? await AVURLAsset(url: t).load(.duration), d.seconds > 0.5 { clip = min(3.5, d.seconds) }
+
         onState?("filming")
         await run(web, "window.__lullCapture && window.__lullCapture(true,'wall')")
         try? await Task.sleep(nanoseconds: 650_000_000)        // let the controls fade away
         let id = UUID().uuidString
-        let files = await film(web, id: id)
+        let tmp = FileManager.default.temporaryDirectory
+        let raw = tmp.appendingPathComponent("lull-raw-\(id).mov")
+        let filmed = await film(web, to: raw, seconds: clip)
         await run(web, "window.__lullCapture && window.__lullCapture(false)")
+        guard let still = filmed else { onState?("failed"); return }
 
-        guard let files else { onState?("failed"); return }
         onState?("saving")
+        let movie = tmp.appendingPathComponent("lull-\(id).mov"), photo = tmp.appendingPathComponent("lull-\(id).heic")
+        let okMovie = await compose(video: raw, id: id, to: movie)
+        try? FileManager.default.removeItem(at: raw)
+        guard okMovie, writePhoto(still, id: id, to: photo) else { onState?("failed"); return }
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 let r = PHAssetCreationRequest.forAsset()
                 let o = PHAssetResourceCreationOptions(); o.shouldMoveFile = true
-                r.addResource(with: .photo, fileURL: files.photo, options: o)
-                r.addResource(with: .pairedVideo, fileURL: files.movie, options: o)
+                r.addResource(with: .photo, fileURL: photo, options: o)
+                r.addResource(with: .pairedVideo, fileURL: movie, options: o)
             }
             onState?("saved")
         } catch {
             onState?("failed")
         }
-        try? FileManager.default.removeItem(at: files.photo)
-        try? FileManager.default.removeItem(at: files.movie)
+        try? FileManager.default.removeItem(at: photo)
+        try? FileManager.default.removeItem(at: movie)
     }
 
-    // MARK: filming
+    // MARK: 1 — film the lava (video only), 1080 × 1920, returning the key frame
 
-    private func film(_ web: WKWebView, id: String) async -> (photo: URL, movie: URL)? {
+    private func film(_ web: WKWebView, to url: URL, seconds: Double) async -> CIImage? {
         let b = web.bounds
         guard b.width > 0 else { return nil }
-        // even pixel sizes at the phone's own shape, e.g. 1080 x 2340
-        let w = width, h = (width * b.height / b.width / 2).rounded() * 2
-        let size = CGSize(width: w, height: h)
-
-        let tmp = FileManager.default.temporaryDirectory
-        let movURL = tmp.appendingPathComponent("lull-\(id).mov"), jpgURL = tmp.appendingPathComponent("lull-\(id).jpg")
-        try? FileManager.default.removeItem(at: movURL)
-
-        guard let writer = try? AVAssetWriter(outputURL: movURL, fileType: .mov) else { return nil }
-        writer.metadata = [
-            item("com.apple.quicktime.content.identifier", id as NSString, kCMMetadataBaseDataType_UTF8 as String),
-            item("com.apple.quicktime.live-photo.auto", NSNumber(value: 1), kCMMetadataBaseDataType_UInt8 as String),
-            item("com.apple.quicktime.live-photo.vitality-score", NSNumber(value: Float(1)), kCMMetadataBaseDataType_Float32 as String),
-            item("com.apple.quicktime.live-photo.vitality-scoring-version", NSNumber(value: Int64(4)), kCMMetadataBaseDataType_SInt64 as String),
-        ]
+        try? FileManager.default.removeItem(at: url)
+        guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mov) else { return nil }
         let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: Int(w), AVVideoHeightKey: Int(h),
+            AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
             AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 12_000_000, AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel],
         ])
         video.expectsMediaDataInRealTime = true
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey as String: Int(w), kCVPixelBufferHeightKey as String: Int(h),
+            kCVPixelBufferWidthKey as String: Int(size.width), kCVPixelBufferHeightKey as String: Int(size.height),
         ])
-        guard let stillMeta = stillTimeInput(), writer.canAdd(video), writer.canAdd(stillMeta.input) else { return nil }
-        writer.add(video); writer.add(stillMeta.input)
+        guard writer.canAdd(video) else { return nil }
+        writer.add(video)
         guard writer.startWriting() else { return nil }
         writer.startSession(atSourceTime: .zero)
 
-        // the key photo sits in the middle of the clip, like a camera Live Photo
-        let total = captureSeconds * stretch
-        let stillTime = CMTime(seconds: total / 2, preferredTimescale: 600)
-        stillMeta.adaptor.append(AVTimedMetadataGroup(
-            items: [item("com.apple.quicktime.still-image-time", NSNumber(value: Int8(-1)), kCMMetadataBaseDataType_SInt8 as String)],
-            timeRange: CMTimeRange(start: stillTime, duration: CMTime(value: 1, timescale: 30))))
-        stillMeta.input.markAsFinished()
-
+        // the centre 9:16 of the screen (a 1080 × 1920 wallpaper crops the phone's taller screen top and bottom)
+        let cropH = min(b.height, b.width * 16 / 9)
         let config = WKSnapshotConfiguration()
-        config.rect = b
-        config.snapshotWidth = NSNumber(value: Double(w / UIScreen.main.scale))
+        config.rect = CGRect(x: 0, y: (b.height - cropH) / 2, width: b.width, height: cropH)
+        config.snapshotWidth = NSNumber(value: Double(size.width / UIScreen.main.scale))
         config.afterScreenUpdates = false
 
-        // frames are stamped by when they were really filmed (stretched), so the lava keeps its true, smooth pace
+        // frames on an even 30 fps timeline; each is filmed at its real moment (÷ slow) so the pace stays true
+        let total = Int((seconds * fps).rounded())
+        let mid = total / 2
         let t0 = CACurrentMediaTime()
-        var lastT = -1.0, frames = 0, still: CIImage?, stillGap = Double.infinity
-        let step = 1.0 / 30
-        while true {
-            let el = CACurrentMediaTime() - t0
-            if el >= captureSeconds { break }
-            guard let img = await snapshot(web, config) else { continue }
-            let t = (CACurrentMediaTime() - t0) * stretch
-            if t - lastT < step * 0.5 { continue }
-            let frame = fit(img, size)
-            while !video.isReadyForMoreMediaData { try? await Task.sleep(nanoseconds: 3_000_000) }
-            if let pb = pixelBuffer(frame, size: size, pool: adaptor.pixelBufferPool) {
-                adaptor.append(pb, withPresentationTime: CMTime(seconds: t, preferredTimescale: 600))
-                lastT = t; frames += 1
-                let gap = abs(t - stillTime.seconds)
-                if gap < stillGap { stillGap = gap; still = frame }
-            }
-            let next = t0 + Double(frames) * step / stretch
+        var still: CIImage?, last: CIImage?
+        for i in 0..<total {
+            let due = t0 + Double(i) / fps / slow
             let now = CACurrentMediaTime()
-            if next > now { try? await Task.sleep(nanoseconds: UInt64((next - now) * 1_000_000_000)) }
+            if due > now { try? await Task.sleep(nanoseconds: UInt64((due - now) * 1_000_000_000)) }
+            var frame = last
+            if let img = await snapshot(web, config) { frame = fit(img) }
+            guard let frame else { continue }
+            last = frame
+            while !video.isReadyForMoreMediaData { try? await Task.sleep(nanoseconds: 2_000_000) }
+            if let pb = pixelBuffer(frame, pool: adaptor.pixelBufferPool) {
+                adaptor.append(pb, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: CMTimeScale(fps)))
+            }
+            if i == mid { still = frame }
         }
         video.markAsFinished()
-        writer.endSession(atSourceTime: CMTime(seconds: max(lastT + step, total), preferredTimescale: 600))
+        writer.endSession(atSourceTime: CMTime(value: CMTimeValue(total), timescale: CMTimeScale(fps)))
         await writer.finishWriting()
-        guard writer.status == .completed, frames > 20, let still, writePhoto(still, id: id, to: jpgURL) else {
-            try? FileManager.default.removeItem(at: movURL)
-            return nil
-        }
-        return (jpgURL, movURL)
+        guard writer.status == .completed else { return nil }
+        return still
     }
+
+    // MARK: 2 — the final movie: our video + the camera's metadata tracks + our content identifier
+
+    private func compose(video: URL, id: String, to out: URL) async -> Bool {
+        try? FileManager.default.removeItem(at: out)
+        let vAsset = AVURLAsset(url: video)
+        guard let vTrack = try? await vAsset.loadTracks(withMediaType: .video).first,
+              let vFormats = try? await vTrack.load(.formatDescriptions),
+              let writer = try? AVAssetWriter(outputURL: out, fileType: .mov),
+              let vReader = try? AVAssetReader(asset: vAsset) else { return false }
+        writer.metadata = [item("com.apple.quicktime.content.identifier", id as NSString, kCMMetadataBaseDataType_UTF8 as String)]
+
+        let vOut = AVAssetReaderTrackOutput(track: vTrack, outputSettings: nil)   // passthrough
+        vReader.add(vOut)
+        let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: vFormats.first)
+        writer.add(vIn)
+        var pairs: [(AVAssetWriterInput, AVAssetReaderTrackOutput)] = [(vIn, vOut)]
+        var readers: [AVAssetReader] = [vReader]
+
+        if let t = template {
+            let mAsset = AVURLAsset(url: t)
+            if let mTracks = try? await mAsset.loadTracks(withMediaType: .metadata), !mTracks.isEmpty,
+               let mReader = try? AVAssetReader(asset: mAsset) {
+                for tr in mTracks {
+                    let o = AVAssetReaderTrackOutput(track: tr, outputSettings: nil)
+                    guard mReader.canAdd(o) else { continue }
+                    mReader.add(o)
+                    let hint = try? await tr.load(.formatDescriptions).first
+                    let i = AVAssetWriterInput(mediaType: .metadata, outputSettings: nil, sourceFormatHint: hint)
+                    guard writer.canAdd(i) else { continue }
+                    writer.add(i)
+                    pairs.append((i, o))
+                }
+                readers.append(mReader)
+            }
+        }
+        if pairs.count == 1 {
+            // no template: fall back to a plain still-image-time marker (motion may be refused, the photo still works)
+            if let st = stillTimeInput(), writer.canAdd(st.input) { writer.add(st.input); pendingStill = st }
+        }
+
+        guard writer.startWriting() else { return false }
+        for r in readers { r.startReading() }
+        writer.startSession(atSourceTime: .zero)
+        if let st = pendingStill {
+            let dur = (try? await vAsset.load(.duration)) ?? CMTime(seconds: 2.5, preferredTimescale: 600)
+            st.adaptor.append(AVTimedMetadataGroup(
+                items: [item("com.apple.quicktime.still-image-time", NSNumber(value: Int8(-1)), kCMMetadataBaseDataType_SInt8 as String)],
+                timeRange: CMTimeRange(start: CMTimeMultiplyByRatio(dur, multiplier: 1, divisor: 2), duration: CMTime(value: 1, timescale: 30))))
+            st.input.markAsFinished()
+            pendingStill = nil
+        }
+
+        await withTaskGroup(of: Void.self) { group in
+            for (inp, outp) in pairs {
+                let box = PumpBox(input: inp, output: outp)
+                group.addTask { await box.pump() }
+            }
+        }
+        await writer.finishWriting()
+        return writer.status == .completed
+    }
+    private var pendingStill: (input: AVAssetWriterInput, adaptor: AVAssetWriterInputMetadataAdaptor)?
 
     private func stillTimeInput() -> (input: AVAssetWriterInput, adaptor: AVAssetWriterInputMetadataAdaptor)? {
         let spec: [String: Any] = [
@@ -158,13 +210,13 @@ final class LiveWall {
         return m
     }
 
-    /// The key photo: full resolution JPEG, tagged with the same identifier so Photos pairs it with the movie.
+    /// The key photo: HEIC (like the camera), tagged with the same identifier so Photos pairs it with the movie.
     private func writePhoto(_ img: CIImage, id: String, to url: URL) -> Bool {
         guard let cg = ci.createCGImage(img, from: img.extent),
-              let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return false }
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.heic.identifier as CFString, 1, nil) else { return false }
         let props: [CFString: Any] = [
             kCGImagePropertyMakerAppleDictionary: ["17": id],
-            kCGImageDestinationLossyCompressionQuality: 0.95,
+            kCGImageDestinationLossyCompressionQuality: 0.92,
         ]
         CGImageDestinationAddImage(dest, cg, props as CFDictionary)
         return CGImageDestinationFinalize(dest)
@@ -174,9 +226,9 @@ final class LiveWall {
         await withCheckedContinuation { c in web.takeSnapshot(with: config) { img, _ in c.resume(returning: img) } }
     }
 
-    /// scale the snapshot to exactly the output size (fills, cropping any sliver)
-    private func fit(_ img: UIImage, _ size: CGSize) -> CIImage {
-        guard let cg = img.cgImage else { return CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: size)) }
+    /// scale the snapshot to exactly 1080 × 1920 (fills, cropping any sliver)
+    private func fit(_ img: UIImage) -> CIImage? {
+        guard let cg = img.cgImage else { return nil }
         var c = CIImage(cgImage: cg)
         let s = max(size.width / c.extent.width, size.height / c.extent.height)
         c = c.transformed(by: CGAffineTransform(scaleX: s, y: s))
@@ -185,7 +237,7 @@ final class LiveWall {
             .transformed(by: CGAffineTransform(translationX: -x, y: -y))
     }
 
-    private func pixelBuffer(_ img: CIImage, size: CGSize, pool: CVPixelBufferPool?) -> CVPixelBuffer? {
+    private func pixelBuffer(_ img: CIImage, pool: CVPixelBufferPool?) -> CVPixelBuffer? {
         var pb: CVPixelBuffer?
         if let pool { CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) }
         if pb == nil {
@@ -199,5 +251,28 @@ final class LiveWall {
 
     private func run(_ web: WKWebView, _ js: String) async {
         await withCheckedContinuation { c in web.evaluateJavaScript(js) { _, _ in c.resume() } }
+    }
+}
+
+/// Copies one track's samples from a reader output to a writer input, off the main thread.
+private final class PumpBox: @unchecked Sendable {
+    let input: AVAssetWriterInput, output: AVAssetReaderTrackOutput
+    init(input: AVAssetWriterInput, output: AVAssetReaderTrackOutput) { self.input = input; self.output = output }
+    func pump() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let q = DispatchQueue(label: "lull.livewall.pump")
+            var done = false
+            input.requestMediaDataWhenReady(on: q) {
+                while self.input.isReadyForMoreMediaData, !done {
+                    if let s = self.output.copyNextSampleBuffer() {
+                        self.input.append(s)
+                    } else {
+                        done = true
+                        self.input.markAsFinished()
+                        c.resume()
+                    }
+                }
+            }
+        }
     }
 }
