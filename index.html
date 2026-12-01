@@ -385,6 +385,7 @@
   #laPill{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 18px);z-index:56;transform:translateX(-50%);padding:9px 16px;border-radius:24px;
     font-size:13px;color:#fff;background:rgba(16,10,16,.7);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);opacity:0;pointer-events:none;transition:opacity .4s;white-space:nowrap}
   .capturing #laPill{opacity:1}
+  .capturing.capwall #laPill{opacity:0 !important}
   #pw .pwcode{display:none;gap:8px;margin-top:10px}
   #pw .pwcode.show{display:flex}
   #pw .pwcode input{flex:1;min-width:0;border:none;border-radius:16px;padding:12px 14px;font:inherit;font-size:16px;letter-spacing:.12em;text-transform:uppercase;color:#fff;background:rgba(255,255,255,.1);outline:none;-webkit-user-select:text;user-select:text}
@@ -480,9 +481,9 @@
       </div>
     </div></div>
     <div class="prem" id="lockArt" style="display:none">
-      <div class="row"><span>Lock Screen lava</span><b id="laState">Off</b></div>
-      <div class="hint" style="margin:0 0 8px;font-size:11.5px;opacity:.6">Your lamp fills the Lock Screen while Lull plays. Lull films a 10-second loop of the look you have on now.</div>
-      <div class="premb"><button id="laGo">Turn on</button><button id="laRefresh">Film my current look</button></div>
+      <div class="row"><span>Lock Screen lava</span><b id="laState">Wallpaper</b></div>
+      <div class="hint" style="margin:0 0 8px;font-size:11.5px;opacity:.6">Saves the look you have on now to Photos as a Live Photo. Set it as your wallpaper and it swirls each time you wake your phone.</div>
+      <div class="premb"><button id="laWall">Save as wallpaper</button><button id="laGo">Show while playing</button><button id="laRefresh">Film my current look</button></div>
     </div>
     <div class="prem" id="prem">
       <div class="row"><span>Lull Premium</span><b id="premState">Free</b></div>
@@ -2282,9 +2283,9 @@ function wake() {
   clearTimeout(idleTimer);
   idleTimer = setTimeout(() => controls.classList.add("hidden"), 3500);
 }
-function showToast(txt) {
+function showToast(txt, ms = 1600) {
   toast.textContent = txt; toast.style.opacity = 0.85;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.style.opacity = 0, 1600);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.style.opacity = 0, ms);
 }
 const ICON_ON = '<svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>';
 const ICON_OFF = '<svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>';
@@ -3363,7 +3364,7 @@ document.addEventListener("dblclick", e => e.preventDefault());
 function heal() {
   appEl.style.display = "none"; void appEl.offsetHeight; appEl.style.display = "";
   resize();
-  $("#ver").textContent = `Lull v77 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
+  $("#ver").textContent = `Lull v78 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
 }
 let wakeLock = null;
 async function keepAwake() { try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} }
@@ -3578,16 +3579,19 @@ const PW = (() => {
 (() => {
   if (!NATIVE) return;
   const row = $("#lockArt"), go = $("#laGo"), ref = $("#laRefresh"), st = $("#laState");
-  let la = { supported: false, on: false, recording: false, ready: false }, secT = null;
+  const wall = $("#laWall");
+  let la = { supported: false, on: false, recording: false, ready: false }, secT = null, wallBusy = false;
   function paint() {
-    row.style.display = la.supported ? "" : "none";
-    st.textContent = la.recording ? "Filming…" : la.on ? (la.ready ? "On" : "Getting ready") : "Off";
-    go.textContent = la.on ? "Turn off" : "Turn on";
-    ref.style.display = la.on && !la.recording ? "" : "none";
-    go.disabled = ref.disabled = la.recording;
+    row.style.display = "";
+    st.textContent = la.recording || wallBusy ? "Filming…" : la.on ? (la.ready ? "Playing art on" : "Getting ready") : "Wallpaper";
+    go.style.display = la.supported ? "" : "none";
+    go.textContent = la.on ? "Stop while playing" : "Show while playing";
+    ref.style.display = la.supported && la.on && !la.recording ? "" : "none";
+    go.disabled = ref.disabled = wall.disabled = la.recording || wallBusy;
   }
-  window.__lullCapture = on => {
+  window.__lullCapture = (on, mode) => {
     document.documentElement.classList.toggle("capturing", on);
+    document.documentElement.classList.toggle("capwall", !!on && mode === "wall");
     clearInterval(secT);
     if (on) { let n = 12; $("#laSec").textContent = n; secT = setInterval(() => { n = Math.max(0, n - 1); $("#laSec").textContent = n; }, 1000); }
   };
@@ -3603,6 +3607,18 @@ const PW = (() => {
   ref.addEventListener("click", () => {
     if (!PW.unlocked()) return PW.show("lock");
     closeSheet(); nat("lockart", { refresh: true });
+  });
+  // Live Photo wallpaper: the native side films ~3 s full screen and saves it to Photos
+  window.__lullWall = s => {
+    wallBusy = s === "filming" || s === "saving"; paint();
+    const msg = { saved: "Saved to Photos ✦ set it as your Lock Screen",
+      denied: "Allow Photos for Lull in Settings",
+      failed: "Couldn't save the wallpaper · try again" }[s];
+    if (msg) showToast(msg, 4000);
+  };
+  wall.addEventListener("click", () => {
+    if (!PW.unlocked()) return PW.show("lock");
+    closeSheet(); nat("wallpaper", {});
   });
   paint();
 })();

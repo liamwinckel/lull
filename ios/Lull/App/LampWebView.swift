@@ -92,6 +92,8 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
             // Lock Screen lava: keep the lamp's switch in step with recording and on/off
             LockArt.shared.onChange = { [weak self] in self?.sendLockArt() }
             sendLockArt()
+            // Live Photo wallpaper: progress back to the lamp (filming / saving / saved / denied / failed)
+            LiveWall.shared.onState = { [weak self] st in self?.run("window.__lullWall && window.__lullWall('\(st)')") }
             // sound switched natively (island button, sleep timer): keep the lamp's sound switch in step
             LullAudio.shared.onPlayingChanged = { [weak self] on in self?.run("window.__lullSetSound && window.__lullSetSound(\(on))") }
 
@@ -127,6 +129,14 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
             guard allowed else { sendLockArt(); break }
             if b["refresh"] as? Bool == true, let w = webView { Task { await LockArt.shared.record(from: w) } }
             else { LockArt.shared.setEnabled(b["on"] as? Bool ?? false, web: webView) }
+
+        case "wallpaper":
+            #if DEBUG
+            let ok = true
+            #else
+            let ok = Store.shared.premium
+            #endif
+            if ok, let w = webView { Task { await LiveWall.shared.save(from: w) } }
 
         case "chime":
             LullAudio.shared.chime()
