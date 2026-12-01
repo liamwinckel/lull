@@ -25,7 +25,7 @@ final class LiveWall {
     private let fps = 60.0               // like the Live Photos iOS accepts as moving wallpapers: 1 s at 60 fps
     private let clipSeconds = 1.0
     private let stillAt = 0.5
-    private let slow = 1.25               // played back a little slower than filmed, so the motion reads as calm
+    private let slow = 1.0 / 3.0          // a gentle time-lapse: ~3 s of lava packed into the 1 s clip, so iOS sees real motion
     private let ci = CIContext(options: [.useSoftwareRenderer: false])
 
     private var template: URL? { Bundle.main.url(forResource: "LiveTemplate", withExtension: "mov") }
