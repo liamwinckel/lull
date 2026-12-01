@@ -57,9 +57,7 @@ final class NowPlaying {
             MPNowPlayingInfoPropertyPlaybackRate: (paused || !playing) ? 0.0 : 1.0,
         ]
         if let still = LockArt.shared.staticArtwork() { info[MPMediaItemPropertyArtwork] = still }
-        if #available(iOS 26.0, *), let anim = LockArt.shared.artwork() {
-            info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = anim
-        }
+        for (k, v) in LockArt.shared.artworks() { info[k] = v }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = (paused || !playing) ? .paused : .playing
     }

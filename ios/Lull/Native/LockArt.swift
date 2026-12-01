@@ -15,7 +15,10 @@ final class LockArt {
 
     /// iOS only shows animated artwork from iOS 26, and only for keys it lists as supported.
     var supported: Bool {
-        if #available(iOS 26.0, *) { return MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) }
+        if #available(iOS 26.0, *) {
+            let k = MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
+            return k.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) || k.contains(MPNowPlayingInfoProperty1x1AnimatedArtwork)
+        }
         return false
     }
     private(set) var enabled = UserDefaults.standard.bool(forKey: "lockArt.on") {
@@ -29,7 +32,8 @@ final class LockArt {
     private let fps: Int32 = 20
     private let captureSeconds = 12.0
     private let blendSeconds = 2.0
-    private let size = CGSize(width: 540, height: 720)
+    private let size = CGSize(width: 540, height: 720)      // tall clip: the full-screen Lock Screen view
+    private let sq = CGSize(width: 540, height: 540)        // square clip: the small artwork in the player
     private let ci = CIContext(options: [.useSoftwareRenderer: false])
 
     private init() {
@@ -75,24 +79,32 @@ final class LockArt {
         onChange?()
     }
 
+    private final class Out {
+        let writer: AVAssetWriter, input: AVAssetWriterInput, adaptor: AVAssetWriterInputPixelBufferAdaptor, size: CGSize
+        init?(url: URL, size: CGSize) {
+            try? FileManager.default.removeItem(at: url)
+            guard let w = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return nil }
+            let i = AVAssetWriterInput(mediaType: .video, outputSettings: [
+                AVVideoCodecKey: AVVideoCodecType.h264,
+                AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
+                AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 3_000_000, AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel],
+            ])
+            i.expectsMediaDataInRealTime = true
+            let a = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: i, sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: Int(size.width), kCVPixelBufferHeightKey as String: Int(size.height),
+            ])
+            guard w.canAdd(i) else { return nil }
+            w.add(i)
+            guard w.startWriting() else { return nil }
+            w.startSession(atSourceTime: .zero)
+            writer = w; input = i; adaptor = a; self.size = size
+        }
+    }
+
     private func film(_ web: WKWebView, id: String) async -> Bool {
-        guard let vURL = videoURL(id) else { return false }
-        try? FileManager.default.removeItem(at: vURL)
-        guard let writer = try? AVAssetWriter(outputURL: vURL, fileType: .mp4) else { return false }
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 3_000_000, AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel],
-        ])
-        input.expectsMediaDataInRealTime = true
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey as String: Int(size.width), kCVPixelBufferHeightKey as String: Int(size.height),
-        ])
-        guard writer.canAdd(input) else { return false }
-        writer.add(input)
-        guard writer.startWriting() else { return false }
-        writer.startSession(atSourceTime: .zero)
+        guard let tallURL = videoURL(id), let sqURL = videoURL(id + "-sq"),
+              let tall = Out(url: tallURL, size: size), let square = Out(url: sqURL, size: sq) else { return false }
 
         // the lava is filmed from the middle of the screen, 3:4
         let b = web.bounds
@@ -107,6 +119,8 @@ final class LockArt {
         var head: [CIImage] = []          // the first `blend` frames, kept to dissolve into at the end
         var out = 0                        // frames written so far
         let t0 = CACurrentMediaTime()
+        // the square clip is the middle of the tall one
+        let sqRect = CGRect(x: 0, y: (size.height - sq.height) / 2, width: sq.width, height: sq.height)
 
         for i in 0..<total {
             // keep to the frame clock so the lava moves at its real speed in the clip
@@ -125,16 +139,17 @@ final class LockArt {
                 f.setValue(k, forKey: kCIInputTimeKey)
                 final = f.outputImage ?? frame
             }
-            if out == 0 { savePreview(final, id: id) }
-            while !input.isReadyForMoreMediaData { try? await Task.sleep(nanoseconds: 5_000_000) }
-            if let pb = pixelBuffer(final, pool: adaptor.pixelBufferPool) {
-                adaptor.append(pb, withPresentationTime: CMTime(value: CMTimeValue(out), timescale: fps))
-                out += 1
+            let sqFrame = final.cropped(to: sqRect).transformed(by: CGAffineTransform(translationX: 0, y: -sqRect.minY))
+            if out == 0 { savePreview(final, id: id); savePreview(sqFrame, id: id + "-sq") }
+            let t = CMTime(value: CMTimeValue(out), timescale: fps)
+            for (o, img) in [(tall, final), (square, sqFrame)] {
+                while !o.input.isReadyForMoreMediaData { try? await Task.sleep(nanoseconds: 5_000_000) }
+                if let pb = pixelBuffer(img, size: o.size, pool: o.adaptor.pixelBufferPool) { o.adaptor.append(pb, withPresentationTime: t) }
             }
+            out += 1
         }
-        input.markAsFinished()
-        await writer.finishWriting()
-        return writer.status == .completed && out > fps * 4
+        for o in [tall, square] { o.input.markAsFinished(); await o.writer.finishWriting() }
+        return tall.writer.status == .completed && square.writer.status == .completed && out > fps * 4
     }
 
     private func snapshot(_ web: WKWebView, _ config: WKSnapshotConfiguration) async -> UIImage? {
@@ -152,7 +167,7 @@ final class LockArt {
             .transformed(by: CGAffineTransform(translationX: -(c.extent.minX + x), y: -(c.extent.minY + y)))
     }
 
-    private func pixelBuffer(_ img: CIImage, pool: CVPixelBufferPool?) -> CVPixelBuffer? {
+    private func pixelBuffer(_ img: CIImage, size: CGSize, pool: CVPixelBufferPool?) -> CVPixelBuffer? {
         var pb: CVPixelBuffer?
         if let pool { CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) }
         if pb == nil {
@@ -172,20 +187,34 @@ final class LockArt {
 
     // MARK: the artwork handed to iOS
 
-    /// Animated artwork for now-playing info (nil when off, unsupported or not filmed yet).
-    func artwork() -> Any? {
-        guard enabled, hasLoop, let vURL = videoURL(artworkID) else { return nil }
-        guard #available(iOS 26.0, *) else { return nil }
-        let still = preview
-        return MPMediaItemAnimatedArtwork(
-            artworkID: artworkID,
-            previewImageRequestHandler: { _ in still },
-            videoAssetFileURLRequestHandler: { _ in vURL })
+    /// Animated artwork for now-playing info, keyed by shape (empty when off, unsupported or not filmed yet):
+    /// the tall loop for the full-screen Lock Screen view, the square one for the small artwork in the player.
+    func artworks() -> [String: Any] {
+        guard enabled, hasLoop, #available(iOS 26.0, *) else { return [:] }
+        var r: [String: Any] = [:]
+        let keys = MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
+        if keys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork), let v = videoURL(artworkID) {
+            let still = preview
+            r[MPNowPlayingInfoProperty3x4AnimatedArtwork] = MPMediaItemAnimatedArtwork(
+                artworkID: artworkID, previewImageRequestHandler: { _ in still }, videoAssetFileURLRequestHandler: { _ in v })
+        }
+        let sqID = artworkID + "-sq"
+        if keys.contains(MPNowPlayingInfoProperty1x1AnimatedArtwork), let v = videoURL(sqID),
+           FileManager.default.fileExists(atPath: v.path) {
+            let still = previewSquare
+            r[MPNowPlayingInfoProperty1x1AnimatedArtwork] = MPMediaItemAnimatedArtwork(
+                artworkID: sqID, previewImageRequestHandler: { _ in still }, videoAssetFileURLRequestHandler: { _ in v })
+        }
+        return r
     }
-    /// The first frame as ordinary artwork too, for places that don't animate.
+    /// The first frame (square) as ordinary artwork too, for places that don't animate.
     func staticArtwork() -> MPMediaItemArtwork? {
-        guard enabled, let img = preview else { return nil }
+        guard enabled, let img = previewSquare ?? preview else { return nil }
         return MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+    }
+    private var previewSquare: UIImage? {
+        guard let u = previewURL(artworkID + "-sq"), let d = try? Data(contentsOf: u) else { return nil }
+        return UIImage(data: d)
     }
 
     // MARK: files
@@ -199,7 +228,7 @@ final class LockArt {
     private func videoURL(_ id: String) -> URL? { id.isEmpty ? nil : dir()?.appendingPathComponent(id + ".mp4") }
     private func previewURL(_ id: String) -> URL? { id.isEmpty ? nil : dir()?.appendingPathComponent(id + ".jpg") }
     private func removeFiles(_ id: String) {
-        [videoURL(id), previewURL(id)].compactMap { $0 }.forEach { try? FileManager.default.removeItem(at: $0) }
+        [videoURL(id), previewURL(id), videoURL(id + "-sq"), previewURL(id + "-sq")].compactMap { $0 }.forEach { try? FileManager.default.removeItem(at: $0) }
     }
 
     private func run(_ web: WKWebView, _ js: String) async {
