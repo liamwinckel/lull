@@ -37,7 +37,19 @@ final class LiveWall {
 
         // the clip runs as long as the template's camera metadata (an iPhone Live Photo is ~1.5–3 s)
         var clip = 2.5
-        if let t = template, let d = try? await AVURLAsset(url: t).load(.duration), d.seconds > 0.5 { clip = min(3.5, d.seconds) }
+        stillFrame = nil
+        if let t = template {
+            let a = AVURLAsset(url: t)
+            if let d = try? await a.load(.duration), d.seconds > 0.5 { clip = min(3.5, d.seconds) }
+            // where the camera put its still image: the start of the one-sample metadata track
+            if let tracks = try? await a.loadTracks(withMediaType: .metadata) {
+                for tr in tracks {
+                    if let r = try? await tr.load(.timeRange), r.duration.seconds < 0.05, r.start.seconds > 0 {
+                        stillFrame = Int((r.start.seconds * fps).rounded())
+                    }
+                }
+            }
+        }
 
         onState?("filming")
         await run(web, "window.__lullCapture && window.__lullCapture(true,'wall')")
@@ -71,15 +83,17 @@ final class LiveWall {
 
     // MARK: 1 — film the lava (video only), 1080 × 1920, returning the key frame
 
+    private var stillFrame: Int?
+
     private func film(_ web: WKWebView, to url: URL, seconds: Double) async -> CIImage? {
         let b = web.bounds
         guard b.width > 0 else { return nil }
         try? FileManager.default.removeItem(at: url)
         guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mov) else { return nil }
         let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoCodecKey: AVVideoCodecType.hevc,                  // like the camera
             AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 12_000_000, AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel],
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 10_000_000],
         ])
         video.expectsMediaDataInRealTime = true
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: [
@@ -100,7 +114,8 @@ final class LiveWall {
 
         // frames on an even 30 fps timeline; each is filmed at its real moment (÷ slow) so the pace stays true
         let total = Int((seconds * fps).rounded())
-        let mid = total / 2
+        // the key photo is the frame at the camera template's still-image moment (0.675 s in Liam's), else the middle
+        let mid = min(total - 1, stillFrame ?? total / 2)
         let t0 = CACurrentMediaTime()
         var still: CIImage?, last: CIImage?
         for i in 0..<total {
