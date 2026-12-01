@@ -133,7 +133,18 @@ final class LiveWall {
               let vFormats = try? await vTrack.load(.formatDescriptions),
               let writer = try? AVAssetWriter(outputURL: out, fileType: .mov),
               let vReader = try? AVAssetReader(asset: vAsset) else { return false }
-        writer.metadata = [item("com.apple.quicktime.content.identifier", id as NSString, kCMMetadataBaseDataType_UTF8 as String)]
+        var meta: [AVMetadataItem] = [item("com.apple.quicktime.content.identifier", id as NSString, kCMMetadataBaseDataType_UTF8 as String)]
+        // the camera's movie-level Live Photo notes, notably its "vitality" score (iOS uses it to decide whether a
+        // Live Photo has wallpaper-worthy motion). Identity details (device, date, software) are left out.
+        if let t = template, let top = try? await AVURLAsset(url: t).load(.metadata) {
+            let keep = ["com.apple.quicktime.live-photo.vitality-score", "com.apple.quicktime.live-photo.vitality-scoring-version",
+                        "com.apple.quicktime.full-frame-rate-playback-intent"]
+            for m in top {
+                let k = (m.key as? String) ?? m.identifier?.rawValue ?? ""
+                if keep.contains(where: { k.hasSuffix($0) }) { meta.append(m) }
+            }
+        }
+        writer.metadata = meta
 
         let vOut = AVAssetReaderTrackOutput(track: vTrack, outputSettings: nil)   // passthrough
         vReader.add(vOut)
