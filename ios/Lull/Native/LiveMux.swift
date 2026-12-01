@@ -9,10 +9,9 @@ import Foundation
 enum LiveMux {
     /// Appends `template`'s tracks (and their media data) to `movie`, in place. Returns false and leaves the file
     /// untouched if either file isn't laid out as expected.
-    /// `stillAt` (seconds) moves the still-image marker; nil keeps the template's (0.5 s).
-    static func addTemplateTracks(from template: URL, to movie: URL, stillAt: Double? = nil) -> Bool {
+    static func addTemplateTracks(from template: URL, to movie: URL) -> Bool {
         guard let m = try? Data(contentsOf: movie), let t = try? Data(contentsOf: template),
-              let out = merged(movie: [UInt8](m), template: [UInt8](t), stillAt: stillAt) else { return false }
+              let out = merged(movie: [UInt8](m), template: [UInt8](t)) else { return false }
         return (try? Data(out).write(to: movie, options: .atomic)) != nil
     }
 
@@ -54,7 +53,7 @@ enum LiveMux {
 
     // MARK: - merge
 
-    private static func merged(movie m: [UInt8], template t: [UInt8], stillAt: Double?) -> [UInt8]? {
+    private static func merged(movie m: [UInt8], template t: [UInt8]) -> [UInt8]? {
         guard let mTop = boxes(m, 0, m.count), let tTop = boxes(t, 0, t.count),
               let mMoov = mTop.first(where: { $0.type == "moov" }), let tMoov = tTop.first(where: { $0.type == "moov" }),
               let mMvhd = child(m, mMoov, "mvhd"), let tMvhd = child(t, tMoov, "mvhd"),
@@ -91,22 +90,16 @@ enum LiveMux {
             let base = tr.start
             guard let tkhd = child(t, tr, "tkhd"), t[tkhd.body] == 0 else { return nil }
             put32(&b, tkhd.body - base + 12, nextID); nextID += 1
-            var tkDur = rescale(u32(t, tkhd.body + 20))
-            if let elst = path(t, tr, ["edts", "elst"]) {
-                guard t[elst.body] == 0 else { return nil }
-                let n = u32(t, elst.body + 4)
-                // the still marker: an empty edit up to the key moment, then one tiny sample (the camera's layout)
-                let isStill = n == 2 && u32(t, elst.body + 12) == 0xFFFF_FFFF && u32(t, elst.body + 20) < tScale / 100
-                for e in 0..<n {
-                    let p = elst.body + 8 + 12 * e
-                    var v = rescale(u32(t, p))
-                    if isStill, e == 0, let at = stillAt { v = Int((at * Double(mScale)).rounded()) }
-                    put32(&b, p - base, v)
-                }
-                if isStill, let at = stillAt { tkDur = Int((at * Double(mScale)).rounded()) + rescale(u32(t, elst.body + 20)) }
-            }
+            let tkDur = rescale(u32(t, tkhd.body + 20))
             put32(&b, tkhd.body - base + 20, tkDur)
             duration = max(duration, tkDur)
+            if let elst = path(t, tr, ["edts", "elst"]) {
+                guard t[elst.body] == 0 else { return nil }
+                for e in 0..<u32(t, elst.body + 4) {
+                    let p = elst.body + 8 + 12 * e
+                    put32(&b, p - base, rescale(u32(t, p)))
+                }
+            }
             guard let stbl = path(t, tr, ["mdia", "minf", "stbl"]) else { return nil }
             if let stco = child(t, stbl, "stco") {
                 for e in 0..<u32(t, stco.body + 4) {

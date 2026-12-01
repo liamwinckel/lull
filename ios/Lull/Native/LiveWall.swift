@@ -25,9 +25,6 @@ final class LiveWall {
     private let fps = 60.0               // like the Live Photos iOS accepts as moving wallpapers: 1 s at 60 fps
     private let clipSeconds = 1.0
     private let stillAt = 0.5
-    // A scripted take's key-photo moment. iOS plays a Live Photo wallpaper only up to this marker, then fades to the
-    // photo, so the take lands on its key frame here (and that frame is the photo): the fade is seamless.
-    private let scriptedStillAt = 0.9
     private let slow = 1.0 / 3.0          // a gentle time-lapse: ~3 s of lava packed into the 1 s clip, so iOS sees real motion
     private let ci = CIContext(options: [.useSoftwareRenderer: false])
 
@@ -44,9 +41,10 @@ final class LiveWall {
         guard auth == .authorized || auth == .limited else { onState?("denied"); return }
         let preset = Self.presets.contains(preset) ? preset : "lamp"
 
-        // 1 second (the length of the camera metadata template iOS accepts). "My lamp": key photo at the middle, where
-        // the template's still marker is. A scripted take builds to a composed key frame at 0.9 s and the marker is
-        // moved there, so the Lock Screen plays the whole take and rests on exactly the picture it ends with.
+        // 1 second (the length of the camera metadata template iOS accepts), key photo at the template's still marker
+        // (0.5 s). The Lock Screen plays the clip only up to that marker (slowed down), then fades to the photo, so a
+        // scripted take lands on its composed key frame exactly there and holds it: the fade is seamless. (Tested: moving
+        // the marker to 0.9 s stopped the wallpaper from playing.)
         let clip = clipSeconds
 
         onState?("filming")
@@ -57,7 +55,7 @@ final class LiveWall {
         if preset != "lamp" {
             scripted = await eval(web, String(format: "window.__lullChoreo ? window.__lullChoreo('%@', %.2f, %.2f) : 0", preset, cropY, cropH)) == 1
         }
-        let still = scripted ? scriptedStillAt : stillAt
+        let still = stillAt
         stillFrame = Int((still * fps).rounded())
         // let the controls fade away (and a scripted take swap in its first frame, out of sight)
         try? await Task.sleep(nanoseconds: scripted ? 850_000_000 : 650_000_000)
@@ -71,7 +69,7 @@ final class LiveWall {
 
         onState?("saving")
         let movie = tmp.appendingPathComponent("lull-\(id).mov"), photo = tmp.appendingPathComponent("lull-\(id).heic")
-        let okMovie = await compose(video: raw, id: id, to: movie, stillAt: scripted ? still : nil)
+        let okMovie = await compose(video: raw, id: id, to: movie)
         try? FileManager.default.removeItem(at: raw)
         guard okMovie, writePhoto(keyFrame, id: id, to: photo) else { onState?("failed"); return }
         do {
@@ -149,7 +147,7 @@ final class LiveWall {
 
     // MARK: 2 — the final movie: our video + the camera's metadata tracks + our content identifier
 
-    private func compose(video: URL, id: String, to out: URL, stillAt marker: Double? = nil) async -> Bool {
+    private func compose(video: URL, id: String, to out: URL) async -> Bool {
         try? FileManager.default.removeItem(at: out)
         let vAsset = AVURLAsset(url: video)
         guard let vTrack = try? await vAsset.loadTracks(withMediaType: .video).first,
@@ -211,7 +209,7 @@ final class LiveWall {
         await writer.finishWriting()
         guard writer.status == .completed else { return false }
         if let t = template {
-            let ok = await Task.detached(priority: .userInitiated) { LiveMux.addTemplateTracks(from: t, to: out, stillAt: marker) }.value
+            let ok = await Task.detached(priority: .userInitiated) { LiveMux.addTemplateTracks(from: t, to: out) }.value
             guard ok else { return false }
         }
         return true

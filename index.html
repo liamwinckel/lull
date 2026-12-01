@@ -3727,7 +3727,9 @@ const PW = (() => {
 })();
 
 /* ---------- Live wallpaper: scripted takes of the lava, filmed by the app as a Live Photo ----------
-   Each preset is a short choreography for the Live Photo's 1 s clip (filmed as ~3 s of real time, a gentle time-lapse).
+   Each preset is a short choreography for the Live Photo clip. The Lock Screen plays only the first half of the clip
+   (up to the still marker at 0.5 s, filmed as 1.5 s of real time) and slowed down, then fades to the still: so a take
+   runs over that half and lands on its key frame exactly at the marker. Travel is kept short so it reads slow and calm.
    Only the blobs' motion is scripted: colours, glow and the lamp or full view stay the user's own, and the physics keeps
    running underneath (blobs still press on each other, wobble and stretch), so it still reads as liquid. Every take
    ends on a calm, composed key frame, which becomes the still photo. The same scripts drive the little previews. */
@@ -3783,13 +3785,13 @@ const LW = (() => {
     // 2. Island pour: wax wells out of the Dynamic Island, stretches on a thinning neck, lets go and falls into the lava
     pour(rs, hs, st) {
       const n = rs.length, S = st.src;
-      const P = pack(rs, st, { top: st.lamp ? 0.5 : 0.6, bot: 0.97, ay: 1, gap: 1.02, pull: 0.02, pullY: 1.5, seed: 3 });
+      const P = pack(rs, st, { top: st.lamp ? 0.45 : 0.5, bot: 0.97, ay: 1, gap: 1.02, pull: 0.02, pullY: 1.5, seed: 3 });
       let j = 0, best = Infinity;   // it lands on the blob nearest the middle, at the top of the heap
       for (let i = 0; i < n; i++) { const sc = Math.abs(P[i][0] - st.cx) * 1.6 + (P[i][1] - st.y0); if (sc < best) { best = sc; j = i; } }
       const avg = rs.reduce((a, r) => a + r, 0) / n, R = avg * 0.8, Rj = rs[j];
       const xL = lerp(S.x, P[j][0], 0.5), dx = P[j][0] - xL, reach = (Rj + R) * 0.68;
       const yL = P[j][1] - Math.sqrt(Math.max(reach * reach - dx * dx, (Rj * 0.3) ** 2));
-      const A = 0.34, SNAP = 0.5, LAND = 0.84, y1 = S.y + S.hh + R * 0.7, NK = 4;
+      const A = 0.32, SNAP = 0.5, LAND = 0.86, y1 = S.y + S.hh + R * 0.7, NK = 4;
       const drop = τ => {   // the drop's centre and size
         if (τ <= A) { const a = sstep(0, A, τ); return [S.x, lerp(S.y, y1, a), R * 0.82 * a]; }
         const c = fallC((τ - A) / (LAND - A), 0.62);
@@ -3826,20 +3828,20 @@ const LW = (() => {
     },
     // 3. Rising: blobs swell up from the bottom edge and rise through the frame on gentle S-curves
     rise(rs, hs, st) {
-      const n = rs.length, R = rng(11), P = pack(rs, st, { top: st.lamp ? 0.05 : 0.26, bot: st.lamp ? 0.84 : 0.9, ay: 0.5, gap: 1.5, pull: 0.0005, seed: 11 });
+      const n = rs.length, R = rng(11), P = pack(rs, st, { top: st.lamp ? 0.22 : 0.42, bot: st.lamp ? 0.9 : 0.94, ay: 0.5, gap: 1.45, pull: 0.0005, seed: 11 });
       const bot = st.lamp ? st.y0 + st.h : st.frame.y0 + st.frame.h;
       const order = P.map((q, i) => i).sort((a, b) => P[a][1] - P[b][1]);   // the one going highest sets off first
       const d = [], x0 = [], sw = [];
-      order.forEach((i, k) => { d[i] = n > 1 ? 0.3 * k / (n - 1) : 0.05; });
+      order.forEach((i, k) => { d[i] = n > 1 ? 0.2 * k / (n - 1) : 0.03; });
       for (let i = 0; i < n; i++) {
         const hw = Math.max(0, st.hw(bot - rs[i]) - rs[i]);
-        x0[i] = clamp(P[i][0] + (R() - 0.5) * st.w * 0.2, st.cx - hw, st.cx + hw);
-        sw[i] = (R() < 0.5 ? -1 : 1) * st.w * (0.03 + 0.03 * R());
+        x0[i] = clamp(P[i][0] + (R() - 0.5) * st.w * 0.12, st.cx - hw, st.cx + hw);
+        sw[i] = (R() < 0.5 ? -1 : 1) * st.w * (0.02 + 0.02 * R());
       }
       return { actors: rs.map((r, i) => ({ src: i })), parts: τ => sstep(0.6, 0.92, τ),
         pose(τ, o) {
           for (let i = 0; i < n; i++) {
-            const p = clamp((τ - d[i]) / 0.62, 0, 1), m = easeIO(clamp((p - 0.1) / 0.9, 0, 1)), e = o[i];
+            const p = clamp((τ - d[i]) / 0.78, 0, 1), m = easeIO(clamp((p - 0.08) / 0.92, 0, 1)), e = o[i];
             e.r = rs[i] * out3(clamp(p / 0.4, 0, 1));
             e.x = lerp(x0[i], P[i][0], m) + sw[i] * Math.sin(Math.PI * m); e.y = lerp(bot + rs[i] * 0.25, P[i][1], m);
             e.h = lerp(Math.max(hs[i], 0.92), hs[i], m);          // hot from the bottom, cooling as it rises
@@ -3852,12 +3854,12 @@ const LW = (() => {
       const mx = P.reduce((a, q) => a + q[0], 0) / n, my = P.reduce((a, q) => a + q[1], 0) / n;
       const rank = P.map((q, i) => i).sort((a, b) => Math.hypot(P[a][0] - mx, P[a][1] - my) - Math.hypot(P[b][0] - mx, P[b][1] - my));
       const S = n > 1 ? Math.min(0.5, 0.1 * (n - 1)) : 0, d = [];
-      rank.forEach((i, k) => { d[i] = 0.04 + (n > 1 ? S * k / (n - 1) : 0); });
+      rank.forEach((i, k) => { d[i] = 0.02 + (n > 1 ? S * k / (n - 1) : 0); });
       return { actors: rs.map((r, i) => ({ src: i })), parts: τ => sstep(0.55, 0.9, τ),
         pose(τ, o) {
           for (let i = 0; i < n; i++) {
-            const p = clamp((τ - d[i]) / 0.34, 0, 1), e = o[i];
-            e.x = P[i][0]; e.y = P[i][1] + rs[i] * 0.2 * (1 - out3(p)); e.r = rs[i] * popS(p); e.h = hs[i];
+            const p = clamp((τ - d[i]) / 0.46, 0, 1), e = o[i];
+            e.x = P[i][0]; e.y = P[i][1] + rs[i] * 0.15 * (1 - out3(p)); e.r = rs[i] * popS(p); e.h = hs[i];
           }
         } };
     },
@@ -3867,10 +3869,10 @@ const LW = (() => {
       const d = [], x0 = [], y0 = [], arc = [];
       for (let i = 0; i < n; i++) {
         const side = Math.abs(P[i][0] - st.cx) < 1 ? (i % 2 ? 1 : -1) : Math.sign(P[i][0] - st.cx);
-        d[i] = 0.12 * R();
-        y0[i] = clamp(P[i][1] + (R() - 0.5) * st.h * 0.3, st.y0 + rs[i], st.y0 + st.h - rs[i]);
-        x0[i] = st.lamp ? st.cx + side * (st.hw(y0[i]) + rs[i] * 0.9) : side < 0 ? -rs[i] * 1.3 : W + rs[i] * 1.3;
-        arc[i] = (R() - 0.5) * st.h * 0.08;
+        d[i] = 0.08 * R();
+        y0[i] = clamp(P[i][1] + (R() - 0.5) * st.h * 0.16, st.y0 + rs[i], st.y0 + st.h - rs[i]);
+        x0[i] = st.lamp ? st.cx + side * (st.hw(y0[i]) + rs[i] * 0.7) : st.cx + side * (st.w / 2 + rs[i] * 0.8);
+        arc[i] = (R() - 0.5) * st.h * 0.05;
       }
       // where they meet, each smaller blob melts into a bigger neighbour it's pressed against
       const merges = [], used = new Set(), pairs = [];
@@ -3880,12 +3882,12 @@ const LW = (() => {
       pairs.sort((a, b) => a[0] - b[0]);
       for (const [, i, j] of pairs) {
         const [big, sm] = rs[i] >= rs[j] ? [i, j] : [j, i]; if (used.has(sm) || used.has(big)) continue;
-        used.add(sm); used.add(big); merges.push({ at: Math.min(0.9, Math.max(d[i], d[j]) + 0.7 + 0.02 * merges.length), a: sm, into: big });
+        used.add(sm); used.add(big); merges.push({ at: Math.min(0.96, Math.max(d[i], d[j]) + 0.84 + 0.02 * merges.length), a: sm, into: big });
       }
       return { actors: rs.map((r, i) => ({ src: i })), merges, parts: τ => sstep(0.6, 0.92, τ),
         pose(τ, o) {
           for (let i = 0; i < n; i++) {
-            const m = easeIO(clamp((τ - d[i]) / 0.7, 0, 1)), e = o[i];
+            const m = easeIO(clamp((τ - d[i]) / 0.86, 0, 1)), e = o[i];
             e.x = lerp(x0[i], P[i][0], m); e.y = lerp(y0[i], P[i][1], m) + arc[i] * Math.sin(Math.PI * m); e.r = rs[i]; e.h = hs[i];
           }
         } };
@@ -3962,7 +3964,7 @@ const LW = (() => {
   };
   // D: real seconds until the clip's key-photo moment. iOS plays a Live Photo wallpaper up to that moment and then
   // fades to the still, so every take lands on its key frame right there and simply holds it after
-  window.__lullChoreoGo = D => { if (run) { run.t0 = performance.now(); run.D = D || 2.7; } };
+  window.__lullChoreoGo = D => { if (run) { run.t0 = performance.now(); run.D = D || 1.5; } };
   window.__lullChoreoEnd = () => {
     if (!run && !saved) return;
     canvas.classList.add("fade");
@@ -4028,7 +4030,7 @@ const LW = (() => {
         o0: plan ? plan.actors.map(() => ({ x: 0, y: 0, r: 0, h: 0.5 })) : null };
     });
   }
-  const PLAY = 1.6, HOLD = 1.4, XF = 0.45;                     // the take, a rest on the key frame, a soft dissolve back
+  const PLAY = 1.3, HOLD = 1.6, XF = 0.45;                     // the take (about as long as the Lock Screen plays it), a rest, a dissolve back
   function loop(now) {
     raf = requestAnimationFrame(loop);
     if ((flip ^= 1)) return;                                    // 30 fps is plenty for these
