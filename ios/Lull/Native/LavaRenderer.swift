@@ -16,6 +16,9 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
     private(set) var view: MTKView?
     private var queue: MTLCommandQueue?
     private var pipeline: MTLRenderPipelineState?
+    private var fieldPipeline: MTLRenderPipelineState?
+    private var fieldA: MTLTexture?, fieldB: MTLTexture?
+    private let fieldDiv = 5                  // the soft-terms pass runs at 1/5 of the drawable's width and height
 
     private struct Frame {
         var t: Double               // page clock (s)
@@ -45,14 +48,20 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
     /// Put the renderer under the web page's content (once).
     func attach(to web: UIView) {
         guard view == nil, let dev = MTLCreateSystemDefaultDevice(), let q = dev.makeCommandQueue(), let lib = dev.makeDefaultLibrary(),
-              let vf = lib.makeFunction(name: "lavaVertex"), let ff = lib.makeFunction(name: "lavaFragment") else { return }
+              let vf = lib.makeFunction(name: "lavaVertex"), let ff = lib.makeFunction(name: "lavaFragment"),
+              let fieldF = lib.makeFunction(name: "lavaField") else { return }
         let v = MTKView(frame: web.bounds, device: dev)
         v.colorPixelFormat = .rgba16Float
         let pd = MTLRenderPipelineDescriptor()
         pd.vertexFunction = vf; pd.fragmentFunction = ff
         pd.colorAttachments[0].pixelFormat = v.colorPixelFormat
-        guard let ps = try? dev.makeRenderPipelineState(descriptor: pd) else { return }
-        queue = q; pipeline = ps
+        let fd = MTLRenderPipelineDescriptor()
+        fd.vertexFunction = vf; fd.fragmentFunction = fieldF
+        fd.colorAttachments[0].pixelFormat = .rgba16Float
+        fd.colorAttachments[1].pixelFormat = .rgba16Float
+        guard let ps = try? dev.makeRenderPipelineState(descriptor: pd),
+              let fps = try? dev.makeRenderPipelineState(descriptor: fd) else { return }
+        queue = q; pipeline = ps; fieldPipeline = fps
         v.delegate = self
         v.isOpaque = true
         v.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
@@ -215,9 +224,31 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         if bubbles.isEmpty { bubbles.append(SIMD4(-1e5, -1e5, 1, 100)) }
         while bx.count < bubbles.count { bx.append(SIMD4(0, 0, 0, 0)) }
 
+        // the small soft-terms textures, sized to the drawable
+        let lw = max(1, (Int(ds.width) + fieldDiv - 1) / fieldDiv), lh = max(1, (Int(ds.height) + fieldDiv - 1) / fieldDiv)
+        if fieldA?.width != lw || fieldA?.height != lh, let dev = view.device {
+            let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: lw, height: lh, mipmapped: false)
+            td.usage = [.renderTarget, .shaderRead]; td.storageMode = .private
+            fieldA = dev.makeTexture(descriptor: td); fieldB = dev.makeTexture(descriptor: td)
+        }
+        u[33] = Float(ds.width) / Float(lw)
+        guard let fieldPipeline, let fieldA, let fieldB, let cb = queue.makeCommandBuffer() else { return }
+
+        let fp = MTLRenderPassDescriptor()
+        fp.colorAttachments[0].texture = fieldA; fp.colorAttachments[0].loadAction = .dontCare; fp.colorAttachments[0].storeAction = .store
+        fp.colorAttachments[1].texture = fieldB; fp.colorAttachments[1].loadAction = .dontCare; fp.colorAttachments[1].storeAction = .store
+        if let fe = cb.makeRenderCommandEncoder(descriptor: fp) {
+            fe.setRenderPipelineState(fieldPipeline)
+            u.withUnsafeBytes { fe.setFragmentBytes($0.baseAddress!, length: $0.count, index: 0) }
+            blobs.withUnsafeBytes { fe.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
+            fe.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            fe.endEncoding()
+        }
+
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-              let cb = queue.makeCommandBuffer(), let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return }
+              let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { cb.commit(); return }
         enc.setRenderPipelineState(pipeline)
+        enc.setFragmentTexture(fieldA, index: 0); enc.setFragmentTexture(fieldB, index: 1)
         u.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 0) }
         blobs.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
         bubbles.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 2) }

@@ -41,8 +41,38 @@ vertex LavaVOut lavaVertex(uint vid [[vertex_id]]) {
     LavaVOut o; o.pos = float4(v[vid], 0, 1); return o;
 }
 
+// First pass, at a fraction of the screen's resolution: the long-reaching, soft terms that need every lobe
+// at every pixel (the glow around the wax, its shadows, the glow it throws on the lamp's wall). They're smooth,
+// so a small texture holds them perfectly and the full-resolution pass just reads them back.
+struct FieldOut { float4 a [[color(0)]]; float4 b [[color(1)]]; };
+fragment FieldOut lavaField(LavaVOut in [[stage_in]], constant LavaU &U [[buffer(0)]], constant float4 *B [[buffer(1)]]) {
+    float2 uRes = U.a.xy; float uShadow = U.b.y, uMode = U.c.x, uLamp = U.h.y; float2 uBulb = U.e.xy, uLdir = U.e.zw;
+    int uN = int(U.h.z); float ratio = U.i.y;
+    float2 fp = in.pos.xy * ratio;
+    float2 p = float2(fp.x, uRes.y - fp.y);
+    float gw = 0., gh = 0., sh = 0., fs = 0., wf = 0., wh = 0.;
+    float2 pd = p - uBulb, pw = uBulb + pd * float2(0.34, 0.6);
+    for (int i = 0; i < uN; i++) {
+        float4 b = B[i]; float2 d = p - b.xy;
+        float dd = dot(d, d), R2 = b.z * b.z * 3.61;
+        float wv = b.w, dyf = step(255.5, wv); wv -= 256. * dyf; float ng = step(127.5, wv); wv -= 128. * ng;
+        float mk = floor(wv / 2.), hb = wv - mk * 2., gwt = 1. - mk / 63.;
+        float z2 = b.z * b.z, w = z2 / (dd + z2); gw += w; gh += w * hb;
+        float2 bd = b.xy - uBulb; float bl = max(length(bd), 1.); float2 bu = bd / bl; float al = dot(pd, bu) - bl;
+        if (uMode < 0.999) { float2 ds = p - (b.xy - uLdir * 0.26 * b.z); float ks = max(0., 1. - dot(ds, ds) / (R2 * 1.3)); fs += ks * ks * 2. * smoothstep(0.012, 0.04, b.z / uRes.y); }
+        if (uMode > 0.001 && uShadow > 0.01 && al > b.z * 0.55) {
+            float lat = length(pd - bu * (al + bl)), wd = b.z * (0.8 + 0.06 * al / b.z);
+            sh = max(sh, (1. - smoothstep(wd * 0.2, wd * 1.3, lat)) * smoothstep(b.z * 0.55, b.z * 1.25, al) * exp(-al / (b.z * 4.5)) * gwt * smoothstep(0.01, 0.04, b.z / uRes.y));
+        }
+        if (uLamp > 0.5) { float2 dw = pw - b.xy; float vw = exp(-dot(dw, dw) / (z2 * 5.)) * gwt * b.z / uRes.y * 14.; wf += vw; wh += vw * hb; }
+    }
+    FieldOut o; o.a = float4(gw, gh, sh * uMode, fs * (1. - uMode)); o.b = float4(wf, wh, 0., 0.); return o;
+}
+
 fragment float4 lavaFragment(LavaVOut in [[stage_in]], constant LavaU &U [[buffer(0)]],
-                             constant float4 *B [[buffer(1)]], constant float4 *BB [[buffer(2)]], constant float4 *BX [[buffer(3)]]) {
+                             constant float4 *B [[buffer(1)]], constant float4 *BB [[buffer(2)]], constant float4 *BX [[buffer(3)]],
+                             texture2d<float> fieldA [[texture(0)]], texture2d<float> fieldB [[texture(1)]]) {
+    constexpr sampler lin(filter::linear, address::clamp_to_edge);
     float2 uRes = U.a.xy; float uTime = U.a.z, uBreath = U.a.w;
     float uLight = U.b.x, uShadow = U.b.y, uStyle = U.b.z, uTrans = U.b.w;
     float uMode = U.c.x, uWarm = U.c.y, uGlow = U.c.z, uVig = U.c.w;
@@ -56,27 +86,25 @@ fragment float4 lavaFragment(LavaVOut in [[stage_in]], constant LavaU &U [[buffe
     float4 G1 = float4(0.), S1 = float4(0.), M1 = float4(0.), D1 = float4(0.); float2 Gg = float2(0.), Sg = float2(0.), Mg = float2(0.), Dg = float2(0.);
     float2 pd = p - uBulb;
     float2 pw = uBulb + pd * float2(0.34, 0.6);
+    // the wide, soft terms (glow, shadows, the lamp's wall glow) were filled in a small first pass: read them back
+    float2 fuv = in.pos.xy / (uRes);
+    float4 FA = fieldA.sample(lin, fuv), FB = fieldB.sample(lin, fuv);
+    gw = FA.x; gh = FA.y; sh = FA.z; fs = FA.w; wf = FB.x; wh = FB.y;
+    // the wax surface itself, at full resolution: only lobes that actually reach this pixel do any work
     for (int i = 0; i < uN; i++) {
-        float4 b = B[i]; float2 d = p - b.xy;
-        float dd = dot(d, d), R2 = b.z * b.z * 3.61;
-        float k = max(0., 1. - dd / R2); float v = k * k * k * 2.646;
+        float4 b = B[i];
         float wv = b.w, dyf = step(255.5, wv); wv -= 256. * dyf; float ng = step(127.5, wv); wv -= 128. * ng;
-        float mk = floor(wv / 2.), hb = wv - mk * 2., gwt = 1. - mk / 63.;
         if (ng > 0.5) { S1 += G1; Sg += Gg; if (G1.x > M1.x) { M1 = G1; Mg = Gg; } G1 = float4(0.); Gg = float2(0.); }
+        float2 d = p - b.xy;
+        float dd = dot(d, d), R2 = b.z * b.z * 3.61;
+        if (dd >= R2) continue;
+        float k = 1. - dd / R2; float v = k * k * k * 2.646;
+        float mk = floor(wv / 2.), hb = wv - mk * 2., gwt = 1. - mk / 63.;
         float4 c1 = float4(v, v * hb, v * b.z * gwt, 0.); float2 cg = d * (-2.646 * 6. * k * k / R2) * gwt;
         if (dyf > 0.5) { D1 += c1; Dg += cg; } else { G1 += c1; Gg += cg; }
-        float z2 = b.z * b.z, w = z2 / (dd + z2); gw += w; gh += w * hb;
-        float2 bd = b.xy - uBulb; float bl = max(length(bd), 1.); float2 bu = bd / bl; float al = dot(pd, bu) - bl;
-        if (uMode < 0.999) { float2 ds = p - (b.xy - uLdir * 0.26 * b.z); float ks = max(0., 1. - dot(ds, ds) / (R2 * 1.3)); fs += ks * ks * 2. * smoothstep(0.012, 0.04, b.z / uRes.y); }
-        if (uMode > 0.001 && uShadow > 0.01 && al > b.z * 0.55) {
-            float lat = length(pd - bu * (al + bl)), wd = b.z * (0.8 + 0.06 * al / b.z);
-            sh = max(sh, (1. - smoothstep(wd * 0.2, wd * 1.3, lat)) * smoothstep(b.z * 0.55, b.z * 1.25, al) * exp(-al / (b.z * 4.5)) * gwt * smoothstep(0.01, 0.04, b.z / uRes.y));
-        }
-        if (uLamp > 0.5) { float2 dw = pw - b.xy; float vw = exp(-dot(dw, dw) / (z2 * 5.)) * gwt * b.z / uRes.y * 14.; wf += vw; wh += vw * hb; }
     }
     S1 += G1; Sg += Gg; if (G1.x > M1.x) { M1 = G1; Mg = Gg; }
     { float4 F1 = mix(M1, S1, uMergeK) + D1; f = F1.x; h = F1.y; rw = F1.z; grad = mix(Mg, Sg, uMergeK) + Dg; }
-    sh *= uMode; fs *= 1. - uMode;
     float lf = 0.3 + 1.4 * uLight + 0.22 * uBreath, S = uShadow, T = uTrans;
     float heat = clamp(f > 0.001 ? h / f : gh / max(gw, 1e-4), 0., 1.);
     float y = p.y / uRes.y, inside = 1., hw = 1., dxn = 0.;
@@ -204,7 +232,7 @@ fragment float4 lavaFragment(LavaVOut in [[stage_in]], constant LavaU &U [[buffe
         // the bulb below shines up through it: a warm crescent on the lower inside
         float cres = smoothstep(0.35, 0.9, d) * smoothstep(0.1, -0.7, q2.y) * (1. - smoothstep(0.92, 1., d));
         float3 add = float3(1.) * (edgeL * 0.22 + fres * 0.10) + bulbTint * cres * 0.35 * lf;
-        add += float3(1., 0.98, 0.95) * (spec * 0.95 + spec2) * (0.6 + 0.4 * lf) * (1. + (uHead - 1.) * uHDR * 0.9);
+        add += float3(1., 0.98, 0.95) * (spec * 0.95 + spec2) * (0.6 + 0.4 * lf) * (1. + (min(uHead, 3.) - 1.) * uHDR * 0.8);
         bubAdd += add * body * al;
     }
     col = col * bubMul + bubAdd;
@@ -233,10 +261,11 @@ fragment float4 lavaFragment(LavaVOut in [[stage_in]], constant LavaU &U [[buffe
 
     // HDR: what would glow in real life (hot wax, the bulb's bloom, glints) can go past white
     if (uHDR > 0.001 && uHead > 1.01) {
+        // only true highlights go past white (catch-lights, the hottest wax core, the bulb's hot spot), and gently
         float lum = dot(col, float3(0.2126, 0.7152, 0.0722));
-        float hot = smoothstep(0.38, 0.95, lum) * mix(0.55, 1., heat * edge) * (1. - glowOut);
-        float bloom = dot(bulbLight, float3(0.33)) * (1. - edge) * (1. - glowOut);
-        col *= 1. + (hot + bloom * 1.6) * (uHead - 1.) * 0.75 * uHDR;
+        float hi = smoothstep(0.72, 1.0, lum); hi *= hi;
+        float bloom = smoothstep(0.5, 1., dot(bulbLight, float3(0.33))) * (1. - edge) * (1. - glowOut);
+        col *= 1. + (hi * 0.9 + bloom * 0.35) * (min(uHead, 3.) - 1.) * 0.5 * uHDR;
     }
     col += (hashL(p + fract(uTime)) - 0.5) * (2. / 255.);
     return float4(col * U.i.x, 1.);
