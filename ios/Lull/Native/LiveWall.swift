@@ -31,7 +31,7 @@ final class LiveWall {
     private var template: URL? { Bundle.main.url(forResource: "LiveTemplate", withExtension: "mov") }
 
     /// Live wallpaper presets (the lamp scripts the blobs' motion, see `LW` in index.html). "lamp" films the lava as it is.
-    static let presets: Set<String> = ["lamp", "pour", "rise", "pop", "drift"]
+    static let presets: Set<String> = ["lamp", "pour", "rise", "pop", "drift", "float"]
 
     func save(from web: WKWebView, preset: String = "lamp") async {
         guard !busy else { return }
