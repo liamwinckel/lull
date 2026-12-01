@@ -31,6 +31,10 @@
     transition:opacity .35s ease,transform .6s cubic-bezier(.16,1,.3,1),border-radius .6s ease}
   #lamp{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;transform-origin:0 0;transition:opacity .35s ease,transform .6s cubic-bezier(.16,1,.3,1)}
   .fade{opacity:0}
+  /* app: the lava is drawn natively underneath the page (Metal); the page goes see-through over it */
+  body.metal #c{opacity:0 !important;transition:opacity .35s ease}
+  body.metal #app{background:transparent}
+  body.metal #roomGlow{display:none}
   body.lampview #cue{bottom:calc(env(safe-area-inset-bottom) + 16px)}
   .seg.two{grid-template-columns:1fr 1fr}
   .seg.two button{padding:11px 2px;font-size:14px}
@@ -407,6 +411,11 @@
   #pvPill.show{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
   #pvPill b{font-variant-numeric:tabular-nums}
   #pvPill button{border:none;border-radius:20px;padding:7px 13px;font:inherit;font-weight:650;color:#140808;background:linear-gradient(90deg,var(--hot),var(--cool))}
+  /* native lamp: the page can't blur what Metal draws underneath, so glass panels get a deeper tint instead */
+  body.metal #sheet:not(.peek){background:linear-gradient(160deg,rgba(255,255,255,.08),rgba(255,255,255,0) 38%),radial-gradient(130% 70% at 50% 115%,color-mix(in srgb,var(--hot) 18%,transparent),transparent 70%),rgba(16,12,16,.88) !important}
+  body.metal #controls{background:rgba(16,12,14,.82)}
+  body.metal #vpanel{background:rgba(14,11,13,.88)}
+  body.metal #sessPill,body.metal #laPill,body.metal #pvPill{background:rgba(16,10,16,.85)}
 </style>
 </head>
 <body>
@@ -458,6 +467,8 @@
     <div class="row"><span>Bulb warmth</span><input type="range" id="warm" min="0" max="1" step="0.01"></div>
     <div class="row"><span>Halo</span><input type="range" id="glow" min="0" max="1" step="0.01"></div>
     <div class="row"><span>Vignette</span><input type="range" id="vig" min="0" max="1" step="0.01"></div>
+    <div class="row metalRow" style="display:none;margin-top:6px"><span>HDR glow</span><button class="switch" id="swHdr" aria-label="Let the glow go brighter than white on HDR screens"></button></div>
+    <div class="row metalRow" style="display:none"><span>Sharp 120 Hz lamp</span><button class="switch" id="swMetal" aria-label="Draw the lamp natively at full resolution"></button></div>
   </section>
 
   <section class="card" data-card="lava">
@@ -1893,10 +1904,21 @@ function matchStrip() {
     c = cur.liqTop.map((v, i) => v * 0.3 + 0.008 + lc[i] * gl1);
   } else c = cur.liqTop.slice();
   const rgb = `rgb(${c.map(v => Math.round(clamp(v * vig, 0, 1) * 255)).join(",")})`;
-  for (const el of [document.documentElement, document.body]) { el.style.backgroundImage = "none"; el.style.backgroundColor = rgb; }
+  for (const el of [document.documentElement, document.body]) { el.style.backgroundImage = "none"; el.style.backgroundColor = metalOn ? "transparent" : rgb; }
   document.querySelector("meta[name=theme-color]").setAttribute("content", rgb);
 }
-const arr = new Float32Array(MAX * 4), barr = new Float32Array(24 * 4);
+const arr = new Float32Array(MAX * 4), barr = new Float32Array(24 * 4), glassU = [0, 0, 0, 0];
+// Native Metal renderer (iPhone app): full-resolution, up to 120 fps, HDR. The page keeps the physics and UI.
+const pwEl = $("#pw"), startEl = $("#start");
+let METAL_OK = false, metalPref = store.get("metalR", true), hdrPref = store.get("hdr", true), metalOn = false, mVis = 1, mVisT = 0;
+window.__lullMetalReady = () => { METAL_OK = true; document.querySelectorAll(".metalRow").forEach(r => r.style.display = ""); syncUI(); };
+// the page draws itself (WebGL) when the lamp is moved aside beside a menu, while filming a wallpaper, or if turned off
+function metalSync() {
+  const want = METAL_OK && metalPref && !canvas.style.transform && !document.documentElement.classList.contains("capturing")
+    && !pwEl.classList.contains("show") && startEl.classList.contains("gone");
+  if (want !== metalOn) { metalOn = want; document.body.classList.toggle("metal", want); nat("metalOn", { on: want }); stripT = 0; if (want) mVis = canvas.classList.contains("fade") ? 0 : 1; }
+  return metalOn;
+}
 let rdt = 0.016, audioTick2 = 0;
 // slow hue drift + vibrance, done in YIQ so brightness stays put
 const _tc = [0, 0, 0];
@@ -1949,31 +1971,45 @@ function render() {
       arr[n * 4] = (b.x + ox) * S; arr[n * 4 + 1] = (H - b.y - oy) * S; arr[n * 4 + 2] = lr * bs * S; arr[n * 4 + 3] = hv + (dyingFlag || (i === 0 ? 128 : 0)); n++;
     }
   }
-  gl.uniform2f(U.uRes, canvas.width, canvas.height);
-  gl.uniform4fv(U.uB, arr); gl.uniform1i(U.uN, n);
   const th0 = tone(cur.hot), tc0 = tone(cur.cool);
-  gl.uniform3fv(U.uHot, th0); gl.uniform3fv(U.uCool, tc0);
   neonGlow(th0, tc0);
-  gl.uniform1f(U.uMergeK, clamp((absorb - 0.02) / 0.3, 0, 1)); gl.uniform1f(U.uWarm, ex.warm); gl.uniform1f(U.uGlow, ex.glow); gl.uniform1f(U.uVig, ex.vig);
+  const mergeK = clamp((absorb - 0.02) / 0.3, 0, 1), breathU = Math.min(1.4, breathLvl + notePulse * 0.6);
   if (++cssTick % 12 === 0) { const rs = document.documentElement.style; rs.setProperty("--hot", rgb2hex(cur.hot)); rs.setProperty("--cool", rgb2hex(cur.cool)); }
-  gl.uniform3fv(U.uLiqTop, cur.liqTop); gl.uniform3fv(U.uLiqBot, cur.liqBot);
-  gl.uniform1f(U.uMetal, ex.metal); gl.uniform1f(U.uTime, t); gl.uniform1f(U.uBreath, Math.min(1.4, breathLvl + notePulse * 0.6));
-  gl.uniform1f(U.uLamp, lampGeo ? 1 : 0);
-  { const P = curFrame().prof; gl.uniform4f(U.uProf, P[0], P[1], P[2], P[3]); gl.uniform1f(U.uProfT, P[4]); }
+  const P = curFrame().prof;
   // the bulb: under the bottom of the screen, or at the base of the lamp glass
-  if (lampGeo) gl.uniform2f(U.uBulb, lampGeo.cx * S, (H - lampGeo.gB) * S - (lampGeo.gB - lampGeo.gT) * S * 0.06);
-  else gl.uniform2f(U.uBulb, W * 0.5 * S, -H * 0.12 * S);
-  gl.uniform1f(U.uTrans, trans); { const n = performance.now(), k = Math.min(1, (n - (lookT || n)) / 1000 * 3); lookT = n; dDepth += (depth - dDepth) * k; dBulb += (bulbAmt - dBulb) * k; } gl.uniform1f(U.uMode, dBulb); gl.uniform2f(U.uLdir, -0.368, 0.93);
-  gl.uniform1f(U.uLight, light); gl.uniform1f(U.uShadow, shadow); gl.uniform1f(U.uStyle, dDepth);
+  const bulbX = lampGeo ? lampGeo.cx * S : W * 0.5 * S, bulbY = lampGeo ? (H - lampGeo.gB) * S - (lampGeo.gB - lampGeo.gT) * S * 0.06 : -H * 0.12 * S;
+  { const n = performance.now(), k = Math.min(1, (n - (lookT || n)) / 1000 * 3); lookT = n; dDepth += (depth - dDepth) * k; dBulb += (bulbAmt - dBulb) * k; }
   let nb = 0;
   for (const b of bubbles) {
     if (nb >= MAXB) break;
     const k = 1;
     barr[nb * 4] = b.x * S; barr[nb * 4 + 1] = (H - b.y) * S; barr[nb * 4 + 2] = b.r * k * S; barr[nb * 4 + 3] = Math.round(clamp(b.asp || 1, 0.6, 1.4) * 100) + Math.min(0.99, b.a * 0.75 * (1 - b.pop)); nb++;
   }
-  gl.uniform4fv(U.uBub, barr); gl.uniform1i(U.uNB, nb);
-  if (lampGeo) gl.uniform4f(U.uGlass, lampGeo.cx * S, (H - lampGeo.gB) * S, (H - lampGeo.gT) * S, lampGeo.hwMax * S);
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if (lampGeo) { glassU[0] = lampGeo.cx * S; glassU[1] = (H - lampGeo.gB) * S; glassU[2] = (H - lampGeo.gT) * S; glassU[3] = lampGeo.hwMax * S; }
+  if (metalSync()) {
+    // the app draws the lava natively (Metal, full resolution, up to 120 fps, HDR): hand it this frame
+    const fn = performance.now(); mVis += ((canvas.classList.contains("fade") ? 0 : 1) - mVis) * Math.min(1, (fn - (mVisT || fn)) / 1000 * 9); mVisT = fn;
+    nat("mf", { cw: canvas.width, b: Array.from(arr.subarray(0, n * 4)), bb: Array.from(barr.subarray(0, nb * 4)), u: [
+      canvas.width, canvas.height, t, breathU, light, shadow, dDepth, trans, dBulb, ex.warm, ex.glow, ex.vig,
+      mergeK, ex.metal, hdrPref ? 1 : 0, 1, bulbX, bulbY, -0.368, 0.93, glassU[0], glassU[1], glassU[2], glassU[3],
+      P[0], P[1], P[2], P[3], P[4], lampGeo ? 1 : 0, n, nb, mVis, 0, 0, 0,
+      th0[0], th0[1], th0[2], 0, tc0[0], tc0[1], tc0[2], 0, cur.liqTop[0], cur.liqTop[1], cur.liqTop[2], 0, cur.liqBot[0], cur.liqBot[1], cur.liqBot[2], 0] });
+  } else {
+    gl.uniform2f(U.uRes, canvas.width, canvas.height);
+    gl.uniform4fv(U.uB, arr); gl.uniform1i(U.uN, n);
+    gl.uniform3fv(U.uHot, th0); gl.uniform3fv(U.uCool, tc0);
+    gl.uniform1f(U.uMergeK, mergeK); gl.uniform1f(U.uWarm, ex.warm); gl.uniform1f(U.uGlow, ex.glow); gl.uniform1f(U.uVig, ex.vig);
+    gl.uniform3fv(U.uLiqTop, cur.liqTop); gl.uniform3fv(U.uLiqBot, cur.liqBot);
+    gl.uniform1f(U.uMetal, ex.metal); gl.uniform1f(U.uTime, t); gl.uniform1f(U.uBreath, breathU);
+    gl.uniform1f(U.uLamp, lampGeo ? 1 : 0);
+    gl.uniform4f(U.uProf, P[0], P[1], P[2], P[3]); gl.uniform1f(U.uProfT, P[4]);
+    gl.uniform2f(U.uBulb, bulbX, bulbY);
+    gl.uniform1f(U.uTrans, trans); gl.uniform1f(U.uMode, dBulb); gl.uniform2f(U.uLdir, -0.368, 0.93);
+    gl.uniform1f(U.uLight, light); gl.uniform1f(U.uShadow, shadow); gl.uniform1f(U.uStyle, dDepth);
+    gl.uniform4fv(U.uBub, barr); gl.uniform1i(U.uNB, nb);
+    if (lampGeo) gl.uniform4f(U.uGlass, glassU[0], glassU[1], glassU[2], glassU[3]);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
   if (bgOn && lampGeo && (bgT -= 1) <= 0) { bgT = 3; copyBg(); }
   if ((stripT -= 1) <= 0) { stripT = 20; matchStrip(); }
 }
@@ -2409,6 +2445,7 @@ function syncUI() {
   $("#swCue").classList.toggle("on", cueOn);
   $("#swHaptics").classList.toggle("on", hapticsOn);
   $("#swMotion").classList.toggle("on", motionOn);
+  $("#swHdr").classList.toggle("on", hdrPref); $("#swMetal").classList.toggle("on", metalPref);
   $("#motionSens").value = motionSens; $("#motionRow").style.display = motionOn ? "" : "none";
   $("#vol").value = volume;
   [...$("#breathSeg").children].forEach(b => b.classList.toggle("on", b.dataset.id === breathId));
@@ -2932,6 +2969,8 @@ sheet.addEventListener("touchcancel", endDrag);
 controls.querySelectorAll(".ctl[data-card]").forEach(btn => btn.onclick = e => { e.stopPropagation(); if (openCard === btn.dataset.card) closeSheet(); else openSheet(btn.dataset.card); });
 function setSound(on) { const was = soundOn; soundOn = on; store.set("sound", on); if (on) { audio.init(); if (was) audio.resume(); else audio.wake(); } audio.level(); syncUI(); }
 $("#swSound").onclick = () => setSound(!soundOn);
+$("#swHdr").onclick = () => { hdrPref = !hdrPref; store.set("hdr", hdrPref); syncUI(); };
+$("#swMetal").onclick = () => { metalPref = !metalPref; store.set("metalR", metalPref); syncUI(); };
 $("#swMotion").onclick = () => { motionOn = !motionOn; store.set("motion", motionOn); if (motionOn) askMotion(); else { tiltX = 0; tiltY = 0; nat("motion", { on: false }); } syncUI(); };
 $("#motionSens").addEventListener("input", e => { motionSens = +e.target.value; store.set("motionSens", motionSens); });
 // iOS only lets a tap ask for motion access: if it hasn't been granted yet, try again on the next touch
@@ -3365,7 +3404,7 @@ document.addEventListener("dblclick", e => e.preventDefault());
 function heal() {
   appEl.style.display = "none"; void appEl.offsetHeight; appEl.style.display = "";
   resize();
-  $("#ver").textContent = `Lull v78 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
+  $("#ver").textContent = `Lull v79 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
 }
 let wakeLock = null;
 async function keepAwake() { try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} }

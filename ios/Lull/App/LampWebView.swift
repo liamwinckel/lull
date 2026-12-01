@@ -94,11 +94,25 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
             sendLockArt()
             // Live Photo wallpaper: progress back to the lamp (filming / saving / saved / denied / failed)
             LiveWall.shared.onState = { [weak self] st in self?.run("window.__lullWall && window.__lullWall('\(st)')") }
+            // the lava is drawn natively (Metal) underneath the page; the page goes see-through over it
+            if let w = webView, LavaRenderer.shared.view == nil {
+                LavaRenderer.shared.attach(to: w)
+                if LavaRenderer.shared.view != nil {
+                    w.backgroundColor = .clear; w.scrollView.backgroundColor = .clear
+                    run("window.__lullMetalReady && window.__lullMetalReady()")
+                }
+            }
             #if DEBUG
             run("window.__lullMetalDev && window.__lullMetalDev()")   // debug builds: show the Metal lamp preview button
             #endif
             // sound switched natively (island button, sleep timer): keep the lamp's sound switch in step
             LullAudio.shared.onPlayingChanged = { [weak self] on in self?.run("window.__lullSetSound && window.__lullSetSound(\(on))") }
+
+        case "mf":
+            LavaRenderer.shared.frame(b)
+
+        case "metalOn":
+            LavaRenderer.shared.setOn(b["on"] as? Bool ?? false)
 
         case "fx":
             LullAudio.shared.fx(b["k"] as? String ?? "plip", size: Float(num(b["s"])), merge: b["m"] as? Bool ?? false,
