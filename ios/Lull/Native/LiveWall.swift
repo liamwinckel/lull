@@ -240,8 +240,20 @@ final class LiveWall {
     private func writePhoto(_ img: CIImage, id: String, to url: URL) -> Bool {
         guard let cg = ci.createCGImage(img, from: img.extent),
               let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.heic.identifier as CFString, 1, nil) else { return false }
+        // the camera's Apple maker notes (from Liam's own Live Photo, carried in a tiny template JPEG), with our
+        // content id and fresh per-photo ids. Among them is the note that marks a photo as a Live Photo's key frame.
+        var maker: [String: Any] = ["17": id]
+        if let u = Bundle.main.url(forResource: "LiveTemplatePhoto", withExtension: "jpg"),
+           let src = CGImageSourceCreateWithURL(u as CFURL, nil),
+           let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+           let m = p[kCGImagePropertyMakerAppleDictionary] as? [String: Any] {
+            maker = m
+            maker["17"] = id
+            for k in ["32", "43"] where maker[k] != nil { maker[k] = UUID().uuidString }
+        }
         let props: [CFString: Any] = [
-            kCGImagePropertyMakerAppleDictionary: ["17": id],
+            kCGImagePropertyMakerAppleDictionary: maker,
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Apple", kCGImagePropertyTIFFSoftware: "Lull"],
             kCGImageDestinationLossyCompressionQuality: 0.92,
         ]
         CGImageDestinationAddImage(dest, cg, props as CFDictionary)
