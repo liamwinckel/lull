@@ -144,7 +144,7 @@ final class LiveWall {
         // Live Photo has wallpaper-worthy motion). Identity details (device, date, software) are left out.
         if let t = template, let top = try? await AVURLAsset(url: t).load(.metadata) {
             let keep = ["com.apple.quicktime.live-photo.vitality-score", "com.apple.quicktime.live-photo.vitality-scoring-version",
-                        "com.apple.quicktime.full-frame-rate-playback-intent"]
+                        "com.apple.quicktime.full-frame-rate-playback-intent", "com.apple.quicktime.make", "com.apple.quicktime.model"]
             for m in top {
                 let k = (m.key as? String) ?? m.identifier?.rawValue ?? ""
                 if keep.contains(where: { k.hasSuffix($0) }) { meta.append(m) }
