@@ -27,13 +27,18 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         var cw: Float
     }
     private var frames: [Frame] = []
-    private var offset: Double?          // arrival time - page time (lower envelope)
+    private var playT: Double?           // the moment being shown, on the page's clock; advances with real time
+    private var lastDrawT = CACurrentMediaTime()
     private var pageDT = 1.0 / 60
+    #if DEBUG
+    private let hud = UILabel()
+    private var hudN = 0, hudAcc = 0.0, holds = 0, snaps = 0
+    #endif
     private var lastArrival = 0.0
     private var hideWork: DispatchWorkItem?
 
     // adaptive resolution
-    private var quality: CGFloat = 1
+    private var quality: CGFloat = 0.85      // same sharpness as the web lamp to start; adapts 0.7...1
     private var gpuMS = 0.0, fastFor = 0.0, lockFor = 0.0
     private var lastSample = CACurrentMediaTime()
 
@@ -64,6 +69,14 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         v.isPaused = true
         web.insertSubview(v, at: 0)
         view = v
+        #if DEBUG
+        hud.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+        hud.textColor = UIColor(white: 1, alpha: 0.8); hud.backgroundColor = UIColor(white: 0, alpha: 0.4)
+        hud.numberOfLines = 1; hud.textAlignment = .center; hud.isUserInteractionEnabled = false
+        hud.frame = CGRect(x: 0, y: web.safeAreaInsets.top + 2, width: web.bounds.width, height: 14)
+        hud.autoresizingMask = [.flexibleWidth]
+        web.addSubview(hud)
+        #endif
         applySize()
         updateRate()
         NotificationCenter.default.addObserver(self, selector: #selector(updateRate), name: .NSProcessInfoPowerStateDidChange, object: nil)
@@ -89,13 +102,14 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         hideWork?.cancel()
         guard let v = view else { return }
         if on {
+            applySize()
             v.isHidden = false
             v.isPaused = frames.isEmpty
         } else {
             // the page's own canvas fades back in over ~0.35 s: stay underneath until it has
             let w = DispatchWorkItem { [weak self] in
                 guard let self, let v = self.view else { return }
-                v.isHidden = true; v.isPaused = true; self.frames.removeAll(); self.offset = nil
+                v.isHidden = true; v.isPaused = true; self.frames.removeAll(); self.playT = nil
             }
             hideWork = w
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: w)
@@ -119,13 +133,10 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
                       bubbles: quads("bb"), bx: quads("bx"), cw: (b["cw"] as? NSNumber)?.floatValue ?? 1)
         if let last = frames.last {
             let d = ts - last.t
-            if d < -1 { frames.removeAll(); offset = nil }                   // page clock restarted
+            if d < -1 { frames.removeAll(); playT = nil }                    // page clock restarted
             else if d <= 0 { return }                                         // late or duplicate: skip
             else if d < 0.1 { pageDT += (d - pageDT) * 0.1 }
         }
-        // track the fastest delivery seen (the clock offset), drifting up slowly in case the clocks wander
-        let o = now - ts
-        if let off = offset { offset = o < off ? o : off + (o - off) * 0.01 } else { offset = o }
         frames.append(f)
         if frames.count > 8 { frames.removeFirst(frames.count - 8) }
         lastArrival = now
@@ -137,14 +148,23 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
-        guard let newest = frames.last, let pipeline, let queue, let offset else { return }
+        guard let newest = frames.last, let pipeline, let queue else { return }
         let now = CACurrentMediaTime()
+        let realDT = min(0.1, now - lastDrawT); lastDrawT = now
         // the page has stopped sending (backgrounded, paused): rest on the last frame
-        if now - lastArrival > 0.5 { view.isPaused = true }
-        applySize()
+        if now - lastArrival > 0.5 { view.isPaused = true; playT = nil }
 
-        // the moment to show, on the page's clock: a frame and a half behind, so there's always a frame either side
-        let showT = now - offset - pageDT * 1.5
+        // A playback clock on the page's timeline that runs at real speed, two page-frames behind the newest frame,
+        // nudged gently toward that target so uneven delivery never makes it jump (or go backwards).
+        let target = newest.t - pageDT * 2
+        if var pt = playT {
+            pt += realDT
+            let err = target - pt
+            if abs(err) > 0.12 { pt = target; snapCount() } else { pt += err * min(1, realDT * 2.5) }
+            if pt > newest.t { pt = newest.t; holdCount() }
+            playT = pt
+        } else { playT = target }
+        let showT = playT!
         var a = newest, bF = newest, k: Float = 1
         if let i = frames.lastIndex(where: { $0.t <= showT }) {
             a = frames[i]; bF = a; k = 1
@@ -210,6 +230,25 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         }
         cb.present(drawable)
         cb.commit()
+        #if DEBUG
+        hudN += 1; hudAcc += realDT
+        if hudAcc > 0.5 {
+            hud.text = String(format: "metal %.0f fps · gpu %.1f ms · res %.0f%% · page %.0f Hz · lead %.0f ms · holds %d · snaps %d",
+                              Double(hudN) / hudAcc, gpuMS, quality * 100, 1 / pageDT, (newest.t - showT) * 1000, holds, snaps)
+            hudN = 0; hudAcc = 0; holds = 0; snaps = 0
+        }
+        #endif
+    }
+
+    private func holdCount() {
+        #if DEBUG
+        holds += 1
+        #endif
+    }
+    private func snapCount() {
+        #if DEBUG
+        snaps += 1
+        #endif
     }
 
     /// Keep the GPU inside the frame budget: ease resolution down when it's tight, back up when there's room.
@@ -220,11 +259,11 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         let budget = 1000.0 / Double(max(v.preferredFramesPerSecond, 30))
         lockFor -= dt
         if lockFor > 0 { return }
-        if gpuMS > budget * 0.8, quality > 0.62 {
-            quality = max(0.62, quality - 0.06); lockFor = 1.0; fastFor = 0; applySize()
-        } else if gpuMS < budget * 0.5, quality < 1 {
+        if gpuMS > budget * 0.75, quality > 0.7 {
+            quality = max(0.7, quality - 0.05); lockFor = 1.5; fastFor = 0; applySize()
+        } else if gpuMS < budget * 0.45, quality < 1 {
             fastFor += dt
-            if fastFor > 3 { quality = min(1, quality + 0.04); lockFor = 2; fastFor = 0; applySize() }
+            if fastFor > 4 { quality = min(1, quality + 0.05); lockFor = 3; fastFor = 0; applySize() }
         } else { fastFor = 0 }
     }
 }
