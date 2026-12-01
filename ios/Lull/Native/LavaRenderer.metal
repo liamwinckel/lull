@@ -42,7 +42,7 @@ vertex LavaVOut lavaVertex(uint vid [[vertex_id]]) {
 }
 
 fragment float4 lavaFragment(LavaVOut in [[stage_in]], constant LavaU &U [[buffer(0)]],
-                             constant float4 *B [[buffer(1)]], constant float4 *BB [[buffer(2)]]) {
+                             constant float4 *B [[buffer(1)]], constant float4 *BB [[buffer(2)]], constant float4 *BX [[buffer(3)]]) {
     float2 uRes = U.a.xy; float uTime = U.a.z, uBreath = U.a.w;
     float uLight = U.b.x, uShadow = U.b.y, uStyle = U.b.z, uTrans = U.b.w;
     float uMode = U.c.x, uWarm = U.c.y, uGlow = U.c.z, uVig = U.c.w;
@@ -158,18 +158,56 @@ fragment float4 lavaFragment(LavaVOut in [[stage_in]], constant LavaU &U [[buffe
     wax = mix(wax, seen, clamp(tm, 0., 0.95));
     float edge = smoothstep(mix(0.9, 0.96, uStyle), mix(1.1, 1.04, uStyle), f);
     float3 col = mix(liq, wax, edge);
-    float3 bc = float3(0.); float bdk = 0.;
+    // air bubbles: little lenses of air in the oil. A dark refracting rim, a clear lensing centre that
+    // magnifies the glow behind, a thin bright edge, a sharp catch-light (past white in HDR), a warm
+    // crescent where the bulb shines up through them, a gentle wobble as they rise, and a ring when they pop.
+    float3 bubAdd = float3(0.); float bubMul = 1.;
+    float3 bulbTint = mix(float3(1., 0.95, 0.88), bulbc, 0.45);
     for (int j = 0; j < uNB; j++) {
-        float4 c = BB[j]; float asp = floor(c.w) / 100.; c.w = fract(c.w); float aa = 1.2 / c.z; float2 q2 = (p - c.xy) / c.z; q2.x /= asp; q2.y *= asp; float d = length(q2);
-        if (d < 1.4) {
-            float body = 1. - smoothstep(1. - aa, 1. + aa, d);
-            float rimb = exp(-((d - 0.88) / max(0.14, aa)) * ((d - 0.88) / max(0.14, aa)));
-            float2 h1 = q2 - float2(-0.32, -0.34);
-            float sp = exp(-dot(h1, h1) * 22.);
-            bc += c.w * (rimb * 0.16 + sp * 0.6) * body; bdk += c.w * body * 0.03;
+        float4 c = BB[j]; float4 e = BX[j];
+        float asp = floor(c.w) / 100.; float al = fract(c.w);
+        float pop = e.y, seed = fract(e.x * 0.6180339);
+        float2 rel = (p - c.xy) / c.z;
+        if (dot(rel, rel) > 9.) continue;
+        if (pop > 0.) {
+            // popping: a fine ring races outward and fades, with a pin-prick flash at the centre
+            float pr = 1. + pop * 1.8, d = length(rel);
+            float ring = exp(-((d - pr) / (0.09 + 0.12 * pop)) * ((d - pr) / (0.09 + 0.12 * pop))) * (1. - pop) * (1. - pop);
+            float flash = exp(-d * d * 7.) * max(0., 1. - pop * 2.5);
+            bubAdd += bulbTint * (ring * 0.45 + flash * 0.8);
+            continue;
         }
+        // rising: squash along the motion, plus a soft shimmer around the edge
+        float2 vel = e.zw; float vl = length(vel);
+        float2 ax = vl > 0.5 ? vel / vl : float2(0., 1.);
+        float2 q2 = float2(dot(rel, float2(ax.y, -ax.x)), dot(rel, ax));
+        q2.x /= asp; q2.y *= asp;
+        float ang = atan2(q2.y, q2.x);
+        float wob = 1. + 0.045 * sin(ang * 3. + uTime * (4. + seed * 3.) + seed * 40.) + 0.03 * sin(ang * 2. - uTime * 5.3 + seed * 17.);
+        float d = length(q2) * wob;
+        float aa = 1.5 / c.z;
+        float body = 1. - smoothstep(1. - aa, 1. + aa, d);
+        if (body <= 0.) continue;
+        float z = sqrt(max(0., 1. - d * d));                          // sphere depth
+        float fres = pow(1. - z, 2.2);
+        // refraction: a dark band toward the rim, a clear centre a touch brighter than the oil (it focuses the glow)
+        float band = smoothstep(0.45, 0.96, d) * (1. - smoothstep(0.96, 1.02, d));
+        float mul = mix(1., 0.42, band * 0.85) * (1. + 0.14 * z);
+        bubMul *= mix(1., mul, body * al);
+        // thin bright edge
+        float edgeL = exp(-((d - 0.94) / 0.045) * ((d - 0.94) / 0.045));
+        // catch-light: up and to the left, rotates a little with the wobble; a tiny second one opposite
+        float2 hl = q2 - float2(-0.36, 0.42) * (1. + 0.05 * sin(uTime * 2. + seed * 9.));
+        float spec = exp(-dot(hl, hl) * 34.);
+        float2 hl2 = q2 - float2(0.4, -0.3);
+        float spec2 = exp(-dot(hl2, hl2) * 90.) * 0.4;
+        // the bulb below shines up through it: a warm crescent on the lower inside
+        float cres = smoothstep(0.35, 0.9, d) * smoothstep(0.1, -0.7, q2.y) * (1. - smoothstep(0.92, 1., d));
+        float3 add = float3(1.) * (edgeL * 0.22 + fres * 0.10) + bulbTint * cres * 0.35 * lf;
+        add += float3(1., 0.98, 0.95) * (spec * 0.95 + spec2) * (0.6 + 0.4 * lf) * (1. + (uHead - 1.) * uHDR * 0.9);
+        bubAdd += add * body * al;
     }
-    col = col * (1. - min(bdk, 0.2)) + bc * mix(float3(1., 0.97, 0.93), uHot, 0.25) * (0.5 + 0.4 * lf);
+    col = col * bubMul + bubAdd;
     float glowOut = 0.;
     if (uLamp > 0.5) {
         col *= mix(1., 1. - min(0.75, 0.25 + 0.4 * S), smoothstep(0.55, 1., dxn));

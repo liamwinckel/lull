@@ -1346,7 +1346,8 @@ let blobs = [];
 const targetCount = () => Math.max(1, Math.round(2 + amount * 11));   // same in both views, so switching keeps the same blobs
 // the lamp's glass is narrower than the screen, so it gets a little less wax to keep it airy
 const targetArea = () => { const [a, b] = RANGE(); return targetCount() * u * u * (a * a + a * b + b * b) / 3 * (lampGeo ? 0.82 : 1); };
-function mk(x, y, r, heat) { const b = { x, y, vx: 0, vy: 0, r, tr: r, heat, seed: Math.random() * 1000, noMerge: 0, dying: null }; return b; }
+let blobIdN = 0, bubIdN = 0;
+function mk(x, y, r, heat) { const b = { x, y, vx: 0, vy: 0, r, tr: r, heat, seed: Math.random() * 1000, noMerge: 0, dying: null, id: ++blobIdN }; return b; }
 const randR = () => { const [a, b] = RANGE(); return u * (a + Math.random() * (b - a)); };
 function seedBlobs() {
   blobs = [];
@@ -1834,7 +1835,7 @@ const MAXB = 24;
 let bubbles = [], bubTimer = 0;
 function mkBubble(x, y) {
   const z = Math.random(), r = Math.min(W, H) * (0.0022 + 0.009 * z * z * z + 0.002 * Math.random());   // mostly small, a few bigger
-  return { x, y, r, vx: 0, vy: 0, a: 0, pop: 0, age: 0,
+  return { x, y, r, vx: 0, vy: 0, a: 0, pop: 0, age: 0, id: ++bubIdN,
     f1: 1.1 + Math.random() * 2.2, f2: 2.6 + Math.random() * 3.4, p1: Math.random() * 6.28, p2: Math.random() * 6.28,
     amp: (0.5 + Math.random()) * (2 + r / u * 260), lean: (Math.random() - 0.5) * 6, sp: 0.75 + Math.random() * 0.5, asp: 1 };
 }
@@ -1907,7 +1908,7 @@ function matchStrip() {
   for (const el of [document.documentElement, document.body]) { el.style.backgroundImage = "none"; el.style.backgroundColor = metalOn ? "transparent" : rgb; }
   document.querySelector("meta[name=theme-color]").setAttribute("content", rgb);
 }
-const arr = new Float32Array(MAX * 4), barr = new Float32Array(24 * 4), glassU = [0, 0, 0, 0];
+const arr = new Float32Array(MAX * 4), barr = new Float32Array(24 * 4), glassU = [0, 0, 0, 0], lid = new Float32Array(MAX), bxa = new Float32Array(24 * 4);
 // Native Metal renderer (iPhone app): full-resolution, up to 120 fps, HDR. The page keeps the physics and UI.
 const pwEl = $("#pw"), startEl = $("#start");
 let METAL_OK = false, metalPref = store.get("metalR", true), hdrPref = store.get("hdr", true), metalOn = false, mVis = 1, mVisT = 0;
@@ -1943,7 +1944,13 @@ function render() {
     }
     const dyingFlag = b.dying && b.dying !== b ? 256 : 0;
     if (b.p) {
-      if (n < MAX) { arr[n * 4] = b.x * S; arr[n * 4 + 1] = (H - b.y) * S; arr[n * 4 + 2] = b.r * bs * S; arr[n * 4 + 3] = hv + (dyingFlag || 128); n++; }
+      if (n < MAX) { arr[n * 4] = b.x * S; arr[n * 4 + 1] = (H - b.y) * S; arr[n * 4 + 2] = b.r * bs * S; arr[n * 4 + 3] = hv + (dyingFlag || 128); lid[n] = b.id * 4; n++; }
+      // native lamp: a moving droplet trails a little tail, so it reads as a liquid drop, not a dot
+      const dsp = Math.hypot(b.vx, b.vy);
+      if (metalOn && !dyingFlag && n < MAX && dsp > 4 * g) {
+        const tl = Math.min(1.1, dsp / (40 * g)) * b.r * bs;
+        arr[n * 4] = (b.x - b.vx / dsp * tl) * S; arr[n * 4 + 1] = (H - b.y + b.vy / dsp * tl) * S; arr[n * 4 + 2] = b.r * bs * 0.62 * S; arr[n * 4 + 3] = hv; lid[n] = b.id * 4 + 3; n++;
+      }
       continue;
     }
     const sp = Math.hypot(b.vx, b.vy), stv = Math.min(0.3, sp / (60 * g) * 0.16);
@@ -1968,7 +1975,7 @@ function render() {
         ox = on2 * nx + ot2 * tx; oy = on2 * ny + ot2 * ty;
         lr *= 1 - 0.28 * sp2;
       }
-      arr[n * 4] = (b.x + ox) * S; arr[n * 4 + 1] = (H - b.y - oy) * S; arr[n * 4 + 2] = lr * bs * S; arr[n * 4 + 3] = hv + (dyingFlag || (i === 0 ? 128 : 0)); n++;
+      arr[n * 4] = (b.x + ox) * S; arr[n * 4 + 1] = (H - b.y - oy) * S; arr[n * 4 + 2] = lr * bs * S; arr[n * 4 + 3] = hv + (dyingFlag || (i === 0 ? 128 : 0)); lid[n] = b.id * 4 + i; n++;
     }
   }
   const th0 = tone(cur.hot), tc0 = tone(cur.cool);
@@ -1983,13 +1990,14 @@ function render() {
   for (const b of bubbles) {
     if (nb >= MAXB) break;
     const k = 1;
-    barr[nb * 4] = b.x * S; barr[nb * 4 + 1] = (H - b.y) * S; barr[nb * 4 + 2] = b.r * k * S; barr[nb * 4 + 3] = Math.round(clamp(b.asp || 1, 0.6, 1.4) * 100) + Math.min(0.99, b.a * 0.75 * (1 - b.pop)); nb++;
+    barr[nb * 4] = b.x * S; barr[nb * 4 + 1] = (H - b.y) * S; barr[nb * 4 + 2] = b.r * k * S; barr[nb * 4 + 3] = Math.round(clamp(b.asp || 1, 0.6, 1.4) * 100) + Math.min(0.99, b.a * 0.75 * (1 - b.pop));
+    bxa[nb * 4] = b.id; bxa[nb * 4 + 1] = b.pop; bxa[nb * 4 + 2] = b.vx * S; bxa[nb * 4 + 3] = -b.vy * S; nb++;
   }
   if (lampGeo) { glassU[0] = lampGeo.cx * S; glassU[1] = (H - lampGeo.gB) * S; glassU[2] = (H - lampGeo.gT) * S; glassU[3] = lampGeo.hwMax * S; }
   if (metalSync()) {
     // the app draws the lava natively (Metal, full resolution, up to 120 fps, HDR): hand it this frame
     const fn = performance.now(); mVis += ((canvas.classList.contains("fade") ? 0 : 1) - mVis) * Math.min(1, (fn - (mVisT || fn)) / 1000 * 9); mVisT = fn;
-    nat("mf", { cw: canvas.width, b: Array.from(arr.subarray(0, n * 4)), bb: Array.from(barr.subarray(0, nb * 4)), u: [
+    nat("mf", { ts: fn, cw: canvas.width, b: Array.from(arr.subarray(0, n * 4)), id: Array.from(lid.subarray(0, n)), bb: Array.from(barr.subarray(0, nb * 4)), bx: Array.from(bxa.subarray(0, nb * 4)), u: [
       canvas.width, canvas.height, t, breathU, light, shadow, dDepth, trans, dBulb, ex.warm, ex.glow, ex.vig,
       mergeK, ex.metal, hdrPref ? 1 : 0, 1, bulbX, bulbY, -0.368, 0.93, glassU[0], glassU[1], glassU[2], glassU[3],
       P[0], P[1], P[2], P[3], P[4], lampGeo ? 1 : 0, n, nb, mVis, 0, 0, 0,
@@ -3404,7 +3412,7 @@ document.addEventListener("dblclick", e => e.preventDefault());
 function heal() {
   appEl.style.display = "none"; void appEl.offsetHeight; appEl.style.display = "";
   resize();
-  $("#ver").textContent = `Lull v79 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
+  $("#ver").textContent = `Lull v80 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
 }
 let wakeLock = null;
 async function keepAwake() { try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} }

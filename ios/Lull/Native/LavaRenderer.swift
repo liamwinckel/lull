@@ -3,9 +3,12 @@ import UIKit
 
 /// The app's lamp renderer: draws the lava natively with Metal, underneath the (transparent) web page.
 /// The page still runs the physics, controls and every look; each frame it sends what to draw (`mf`),
-/// and this draws it at full Retina resolution, interpolated up to the screen's refresh rate (120 Hz on ProMotion),
-/// with optional HDR glow. When the page switches back to its own WebGL drawing (side-by-side design view,
-/// filming a wallpaper, or the setting is off), this hides.
+/// and this draws it at (up to) full Retina resolution and the screen's full refresh rate, with HDR glow.
+///
+/// Smoothness: page frames arrive a little unevenly over the bridge, so they're buffered and drawn on the
+/// page's own clock, a touch behind real time, blending between the two frames either side of that moment.
+/// Every wax lobe and bubble carries an id, so blending follows each one even as droplets come and go.
+/// If the GPU falls behind, resolution eases down a little (and back up) so the motion never stutters.
 @MainActor
 final class LavaRenderer: NSObject, MTKViewDelegate {
     static let shared = LavaRenderer()
@@ -15,17 +18,24 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
     private var pipeline: MTLRenderPipelineState?
 
     private struct Frame {
+        var t: Double               // page clock (s)
         var u: [Float]              // 13 x 4 uniforms, in the page's canvas pixels
         var blobs: [SIMD4<Float>]
+        var ids: [Int32]
         var bubbles: [SIMD4<Float>]
-        var cw: Float               // the page canvas width in its pixels (to rescale to ours)
-        var at: CFTimeInterval
+        var bx: [SIMD4<Float>]      // per bubble: id, pop, vx, vy
+        var cw: Float
     }
-    private var prev: Frame?, cur: Frame?
-    private var interval = 1.0 / 60
+    private var frames: [Frame] = []
+    private var offset: Double?          // arrival time - page time (lower envelope)
+    private var pageDT = 1.0 / 60
+    private var lastArrival = 0.0
     private var hideWork: DispatchWorkItem?
 
-    var available: Bool { MTLCreateSystemDefaultDevice() != nil }
+    // adaptive resolution
+    private var quality: CGFloat = 1
+    private var gpuMS = 0.0, fastFor = 0.0, lockFor = 0.0
+    private var lastSample = CACurrentMediaTime()
 
     /// Put the renderer under the web page's content (once).
     func attach(to web: UIView) {
@@ -42,25 +52,36 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         v.isOpaque = true
         v.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
         v.contentScaleFactor = UIScreen.main.nativeScale
+        v.autoResizeDrawable = false
         v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         v.isUserInteractionEnabled = false
         if let layer = v.layer as? CAMetalLayer {
             layer.wantsExtendedDynamicRangeContent = true
             layer.colorspace = CGColorSpace(name: CGColorSpace.extendedSRGB)
+            layer.maximumDrawableCount = 3
         }
         v.isHidden = true
         v.isPaused = true
-        updateRate()
-        NotificationCenter.default.addObserver(self, selector: #selector(updateRate), name: .NSProcessInfoPowerStateDidChange, object: nil)
         web.insertSubview(v, at: 0)
         view = v
+        applySize()
+        updateRate()
+        NotificationCenter.default.addObserver(self, selector: #selector(updateRate), name: .NSProcessInfoPowerStateDidChange, object: nil)
     }
 
-    /// 120 fps on ProMotion; 60 in Low Power Mode, to spare the battery.
+    /// Full refresh rate (120 on ProMotion); 60 in Low Power Mode, to spare the battery.
     @objc private func updateRate() {
-        let maxFPS = UIScreen.main.maximumFramesPerSecond
-        let fps = ProcessInfo.processInfo.isLowPowerModeEnabled ? min(60, maxFPS) : maxFPS
-        DispatchQueue.main.async { self.view?.preferredFramesPerSecond = fps }
+        DispatchQueue.main.async {
+            let maxFPS = UIScreen.main.maximumFramesPerSecond
+            self.view?.preferredFramesPerSecond = ProcessInfo.processInfo.isLowPowerModeEnabled ? min(60, maxFPS) : maxFPS
+        }
+    }
+
+    private func applySize() {
+        guard let v = view else { return }
+        let s = UIScreen.main.nativeScale * quality
+        let want = CGSize(width: (v.bounds.width * s).rounded(), height: (v.bounds.height * s).rounded())
+        if want.width > 0, v.drawableSize != want { v.drawableSize = want }
     }
 
     /// The page turned native drawing on or off.
@@ -69,12 +90,12 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         guard let v = view else { return }
         if on {
             v.isHidden = false
-            v.isPaused = cur == nil
+            v.isPaused = frames.isEmpty
         } else {
             // the page's own canvas fades back in over ~0.35 s: stay underneath until it has
             let w = DispatchWorkItem { [weak self] in
                 guard let self, let v = self.view else { return }
-                v.isHidden = true; v.isPaused = true; self.prev = nil; self.cur = nil
+                v.isHidden = true; v.isPaused = true; self.frames.removeAll(); self.offset = nil
             }
             hideWork = w
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: w)
@@ -92,12 +113,22 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
             return out
         }
         let now = CACurrentMediaTime()
-        let f = Frame(u: Array(u.prefix(52)).map(\.floatValue), blobs: quads("b"), bubbles: quads("bb"), cw: (b["cw"] as? NSNumber)?.floatValue ?? 1, at: now)
-        if let c = cur {
-            let gap = now - c.at
-            if gap > 0.004 && gap < 0.1 { interval += (gap - interval) * 0.15 }
+        let ts = ((b["ts"] as? NSNumber)?.doubleValue ?? now * 1000) / 1000
+        let f = Frame(t: ts, u: Array(u.prefix(52)).map(\.floatValue), blobs: quads("b"),
+                      ids: (b["id"] as? [NSNumber])?.map { Int32(truncating: $0) } ?? [],
+                      bubbles: quads("bb"), bx: quads("bx"), cw: (b["cw"] as? NSNumber)?.floatValue ?? 1)
+        if let last = frames.last {
+            let d = ts - last.t
+            if d < -1 { frames.removeAll(); offset = nil }                   // page clock restarted
+            else if d <= 0 { return }                                         // late or duplicate: skip
+            else if d < 0.1 { pageDT += (d - pageDT) * 0.1 }
         }
-        prev = cur; cur = f
+        // track the fastest delivery seen (the clock offset), drifting up slowly in case the clocks wander
+        let o = now - ts
+        if let off = offset { offset = o < off ? o : off + (o - off) * 0.01 } else { offset = o }
+        frames.append(f)
+        if frames.count > 8 { frames.removeFirst(frames.count - 8) }
+        lastArrival = now
         if v.isPaused, !v.isHidden { v.isPaused = false }
     }
 
@@ -106,43 +137,63 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
-        guard let cur, let pipeline, let queue else { return }
+        guard let newest = frames.last, let pipeline, let queue, let offset else { return }
         let now = CACurrentMediaTime()
         // the page has stopped sending (backgrounded, paused): rest on the last frame
-        if now - cur.at > 0.35 { view.isPaused = true }
+        if now - lastArrival > 0.5 { view.isPaused = true }
+        applySize()
 
-        // draw one page-frame behind, blending between the last two, so motion is smooth at 120 Hz
-        var blobs = cur.blobs, bubbles = cur.bubbles, u = cur.u
-        if let prev, prev.blobs.count == blobs.count {
-            let a = Float(min(max((now - cur.at) / max(interval, 0.008), 0), 1))
-            for i in blobs.indices {
-                let p = prev.blobs[i], c = blobs[i]
-                // same blob in both frames (same flags): ease position and size; otherwise take the new one
-                if abs(p.w - c.w) < 1 { blobs[i] = SIMD4(p.x + (c.x - p.x) * a, p.y + (c.y - p.y) * a, p.z + (c.z - p.z) * a, c.w) }
+        // the moment to show, on the page's clock: a frame and a half behind, so there's always a frame either side
+        let showT = now - offset - pageDT * 1.5
+        var a = newest, bF = newest, k: Float = 1
+        if let i = frames.lastIndex(where: { $0.t <= showT }) {
+            a = frames[i]; bF = a; k = 1
+            if i + 1 < frames.count {
+                bF = frames[i + 1]
+                k = Float(min(max((showT - a.t) / max(bF.t - a.t, 0.001), 0), 1))
             }
-            if prev.bubbles.count == bubbles.count {
-                for i in bubbles.indices {
-                    let p = prev.bubbles[i], c = bubbles[i]
-                    bubbles[i] = SIMD4(p.x + (c.x - p.x) * a, p.y + (c.y - p.y) * a, p.z + (c.z - p.z) * a, c.w)
+        } else { a = frames[0]; bF = a }
+
+        var u = bF.u
+        var blobs = bF.blobs, bubbles = bF.bubbles, bx = bF.bx
+        if k < 1, a.t != bF.t {
+            // follow each lobe and bubble by id from the earlier frame to the later one
+            var prevAt: [Int32: Int] = [:]
+            for (i, id) in a.ids.enumerated() where i < a.blobs.count { prevAt[id] = i }
+            for i in blobs.indices where i < bF.ids.count {
+                if let j = prevAt[bF.ids[i]] {
+                    let p = a.blobs[j], c = blobs[i]
+                    blobs[i] = SIMD4(p.x + (c.x - p.x) * k, p.y + (c.y - p.y) * k, p.z + (c.z - p.z) * k, c.w)
                 }
             }
-            u[2] = prev.u[2] + (cur.u[2] - prev.u[2]) * a     // time
-            u[3] = prev.u[3] + (cur.u[3] - prev.u[3]) * a     // breath
-            u[32] = prev.u[32] + (cur.u[32] - prev.u[32]) * a // fade
+            var prevBub: [Float: Int] = [:]
+            for (i, e) in a.bx.enumerated() { prevBub[e.x] = i }
+            for i in bubbles.indices where i < bx.count {
+                if let j = prevBub[bx[i].x], j < a.bubbles.count {
+                    let p = a.bubbles[j], c = bubbles[i]
+                    bubbles[i] = SIMD4(p.x + (c.x - p.x) * k, p.y + (c.y - p.y) * k, p.z + (c.z - p.z) * k, c.w)
+                    bx[i].y = a.bx[j].y + (bx[i].y - a.bx[j].y) * k
+                }
+            }
+            if a.u.count == u.count {
+                for i in u.indices where ![14, 15, 28, 29, 30, 31].contains(i) { u[i] = a.u[i] + (u[i] - a.u[i]) * k }
+            }
         }
 
-        // the page's canvas pixels -> our pixels
+        // the page's canvas pixels -> ours
         let ds = view.drawableSize
-        let k = Float(ds.width) / max(cur.cw, 1)
-        u[0] *= k; u[1] *= k
-        u[16] *= k; u[17] *= k                                   // bulb
-        u[20] *= k; u[21] *= k; u[22] *= k; u[23] *= k           // glass
-        for i in blobs.indices { blobs[i].x *= k; blobs[i].y *= k; blobs[i].z *= k }
-        for i in bubbles.indices { bubbles[i].x *= k; bubbles[i].y *= k; bubbles[i].z *= k }
+        let s = Float(ds.width) / max(bF.cw, 1)
+        u[0] *= s; u[1] *= s
+        u[16] *= s; u[17] *= s                                   // bulb
+        u[20] *= s; u[21] *= s; u[22] *= s; u[23] *= s           // glass
+        for i in blobs.indices { blobs[i].x *= s; blobs[i].y *= s; blobs[i].z *= s }
+        for i in bubbles.indices { bubbles[i].x *= s; bubbles[i].y *= s; bubbles[i].z *= s }
+        for i in bx.indices { bx[i].z *= s; bx[i].w *= s }
         u[15] = Float(view.window?.screen.currentEDRHeadroom ?? 1)
-        u[30] = Float(blobs.count); u[31] = Float(bubbles.count)
+        u[30] = Float(blobs.count); u[31] = Float(min(bubbles.count, bx.count))
         if blobs.isEmpty { blobs.append(SIMD4(-1e5, -1e5, 1, 0)) }
         if bubbles.isEmpty { bubbles.append(SIMD4(-1e5, -1e5, 1, 100)) }
+        while bx.count < bubbles.count { bx.append(SIMD4(0, 0, 0, 0)) }
 
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let cb = queue.makeCommandBuffer(), let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return }
@@ -150,9 +201,30 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         u.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 0) }
         blobs.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
         bubbles.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 2) }
+        bx.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 3) }
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
+        cb.addCompletedHandler { [weak self] cb in
+            let ms = (cb.gpuEndTime - cb.gpuStartTime) * 1000
+            DispatchQueue.main.async { self?.gpuSample(ms) }
+        }
         cb.present(drawable)
         cb.commit()
+    }
+
+    /// Keep the GPU inside the frame budget: ease resolution down when it's tight, back up when there's room.
+    private func gpuSample(_ ms: Double) {
+        guard ms > 0, ms < 200, let v = view else { return }
+        let now = CACurrentMediaTime(), dt = min(0.1, now - lastSample); lastSample = now
+        gpuMS += (ms - gpuMS) * 0.1
+        let budget = 1000.0 / Double(max(v.preferredFramesPerSecond, 30))
+        lockFor -= dt
+        if lockFor > 0 { return }
+        if gpuMS > budget * 0.8, quality > 0.62 {
+            quality = max(0.62, quality - 0.06); lockFor = 1.0; fastFor = 0; applySize()
+        } else if gpuMS < budget * 0.5, quality < 1 {
+            fastFor += dt
+            if fastFor > 3 { quality = min(1, quality + 0.04); lockFor = 2; fastFor = 0; applySize() }
+        } else { fastFor = 0 }
     }
 }
