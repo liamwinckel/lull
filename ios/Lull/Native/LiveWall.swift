@@ -13,8 +13,8 @@ import WebKit
 ///  - a 1080 × 1920 movie, and
 ///  - the camera's timed metadata tracks (live-photo-info, still-image-time) alongside the video.
 /// We can't write live-photo-info ourselves (it's a private format), so the app carries a template: a Live Photo
-/// movie shot on Liam's own iPhone (`LiveTemplate.mov`). Its metadata tracks are copied into our movie, our
-/// lava replaces its picture, and the clip is the template's length. The photo is a HEIC tagged with the same id.
+/// movie (`LiveTemplate.mov`). Its metadata tracks are spliced verbatim into our movie by `LiveMux`, our lava
+/// replaces its picture, and the clip is the template's length. The photo is a HEIC tagged with the same id.
 @MainActor
 final class LiveWall {
     static let shared = LiveWall()
@@ -30,25 +30,40 @@ final class LiveWall {
 
     private var template: URL? { Bundle.main.url(forResource: "LiveTemplate", withExtension: "mov") }
 
-    func save(from web: WKWebView) async {
+    /// Live wallpaper presets (the lamp scripts the blobs' motion, see `LW` in index.html). "lamp" films the lava as it is.
+    static let presets: Set<String> = ["lamp", "pour", "rise", "pop", "drift"]
+
+    func save(from web: WKWebView, preset: String = "lamp") async {
         guard !busy else { return }
         busy = true; defer { busy = false }
 
         let auth = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard auth == .authorized || auth == .limited else { onState?("denied"); return }
+        let preset = Self.presets.contains(preset) ? preset : "lamp"
 
-        // 1 second, key photo at its middle (the camera's metadata is retimed to fit, below)
+        // 1 second (the length of the camera metadata template iOS accepts). "My lamp": key photo at the middle, where
+        // the template's still marker is. A scripted take builds to a composed key frame at its end: that's the photo,
+        // so when the clip finishes on the Lock Screen it rests on exactly the picture it ends with.
         let clip = clipSeconds
-        stillFrame = Int((stillAt * fps).rounded())
+        let total = Int((clip * fps).rounded())
 
         onState?("filming")
         await run(web, "window.__lullCapture && window.__lullCapture(true,'wall')")
-        try? await Task.sleep(nanoseconds: 650_000_000)        // let the controls fade away
+        // the crop the movie uses (centre 9:16 of the screen), so the take can place its action, e.g. at the Island
+        let b = web.bounds, cropH = min(b.height, b.width * 16 / 9), cropY = (b.height - cropH) / 2
+        var scripted = false
+        if preset != "lamp" {
+            scripted = await eval(web, String(format: "window.__lullChoreo ? window.__lullChoreo('%@', %.2f, %.2f) : 0", preset, cropY, cropH)) == 1
+        }
+        stillFrame = scripted ? total - 1 : Int((stillAt * fps).rounded())
+        // let the controls fade away (and a scripted take swap in its first frame, out of sight)
+        try? await Task.sleep(nanoseconds: scripted ? 850_000_000 : 650_000_000)
+        if scripted { await run(web, String(format: "window.__lullChoreoGo && window.__lullChoreoGo(%.3f)", clip / slow)) }
         let id = UUID().uuidString
         let tmp = FileManager.default.temporaryDirectory
         let raw = tmp.appendingPathComponent("lull-raw-\(id).mov")
         let filmed = await film(web, to: raw, seconds: clip)
-        await run(web, "window.__lullCapture && window.__lullCapture(false)")
+        await run(web, "window.__lullCapture && window.__lullCapture(false); window.__lullChoreoEnd && window.__lullChoreoEnd()")
         guard let still = filmed else { onState?("failed"); return }
 
         onState?("saving")
@@ -133,7 +148,6 @@ final class LiveWall {
 
     private func compose(video: URL, id: String, to out: URL) async -> Bool {
         try? FileManager.default.removeItem(at: out)
-        retime = [:]
         let vAsset = AVURLAsset(url: video)
         guard let vTrack = try? await vAsset.loadTracks(withMediaType: .video).first,
               let vFormats = try? await vTrack.load(.formatDescriptions),
@@ -156,47 +170,20 @@ final class LiveWall {
         vReader.add(vOut)
         let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: vFormats.first)
         writer.add(vIn)
-        var pairs: [(AVAssetWriterInput, AVAssetReaderTrackOutput)] = [(vIn, vOut)]
-        var readers: [AVAssetReader] = [vReader]
+        let pairs: [(AVAssetWriterInput, AVAssetReaderTrackOutput)] = [(vIn, vOut)]
+        let readers: [AVAssetReader] = [vReader]
 
-        if let t = template {
-            let mAsset = AVURLAsset(url: t)
-            if let mTracks = try? await mAsset.loadTracks(withMediaType: .metadata), !mTracks.isEmpty,
-               let mReader = try? AVAssetReader(asset: mAsset) {
-                for tr in mTracks {
-                    let o = AVAssetReaderTrackOutput(track: tr, outputSettings: nil)
-                    guard mReader.canAdd(o) else { continue }
-                    mReader.add(o)
-                    let hint = try? await tr.load(.formatDescriptions).first
-                    let i = AVAssetWriterInput(mediaType: .metadata, outputSettings: nil, sourceFormatHint: hint)
-                    guard writer.canAdd(i) else { continue }
-                    writer.add(i)
-                    pairs.append((i, o))
-                    // retime: the camera's per-frame track is squeezed into our clip; the still marker goes to stillAt
-                    let r = (try? await tr.load(.timeRange)) ?? CMTimeRange(start: .zero, duration: CMTime(seconds: 1, preferredTimescale: 600))
-                    // (left untouched when the template already fits: a straight copy keeps timing exactly)
-                    if r.duration.seconds < 0.05 {
-                        if abs(r.start.seconds - stillAt) > 0.01 { retime[ObjectIdentifier(i)] = .at(CMTime(seconds: stillAt, preferredTimescale: 600)) }
-                    } else {
-                        let k = clipSeconds / max(r.duration.seconds + r.start.seconds, 0.1)
-                        if abs(k - 1) > 0.01 { retime[ObjectIdentifier(i)] = .scale(k) }
-                    }
-                }
-                readers.append(mReader)
-            }
-        }
-        if pairs.count == 1 {
-            // no template: fall back to a plain still-image-time marker (motion may be refused, the photo still works)
-            if let st = stillTimeInput(), writer.canAdd(st.input) { writer.add(st.input); pendingStill = st }
-        }
-
-        // a silent stereo sound track, as Live Photos have
+        // a silent stereo sound track, as Live Photos have (track 2, after the video, like the camera)
         let audioIn = AVAssetWriterInput(mediaType: .audio, outputSettings: [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 64000,
         ])
         audioIn.expectsMediaDataInRealTime = false
         let hasAudio = writer.canAdd(audioIn)
         if hasAudio { writer.add(audioIn) }
+
+        // the camera's metadata tracks are spliced in verbatim after writing (LiveMux). Without a template, fall
+        // back to a plain still-image-time marker (motion may be refused, the photo still works).
+        if template == nil, let st = stillTimeInput(), writer.canAdd(st.input) { writer.add(st.input); pendingStill = st }
 
         guard writer.startWriting() else { return false }
         for r in readers { r.startReading() }
@@ -213,67 +200,21 @@ final class LiveWall {
         let silence = hasAudio ? SilenceBox(input: audioIn, seconds: clipSeconds) : nil
         await withTaskGroup(of: Void.self) { group in
             for (inp, outp) in pairs {
-                let box = PumpBox(input: inp, output: outp, retime: retime[ObjectIdentifier(inp)])
+                let box = PumpBox(input: inp, output: outp, retime: nil)
                 group.addTask { await box.pump() }
             }
             if let silence { group.addTask { await silence.run() } }
         }
         await writer.finishWriting()
         guard writer.status == .completed else { return false }
-        placeStillMarker(in: out, at: stillAt)
+        if let t = template {
+            let ok = await Task.detached(priority: .userInitiated) { LiveMux.addTemplateTracks(from: t, to: out) }.value
+            guard ok else { return false }
+        }
         return true
     }
 
-    /// AVAssetWriter puts a lone metadata sample at 0 s and stretches it over the clip. iOS needs the
-    /// still-image marker *at* the key frame (like the camera: an empty edit up to it, then a 1/600 s sample).
-    /// This rewrites that track's edit list and sample length in place.
-    private func placeStillMarker(in url: URL, at seconds: Double) {
-        guard var d = try? Data(contentsOf: url) else { return }
-        func u32(_ i: Int) -> Int { Int(d[i]) << 24 | Int(d[i + 1]) << 16 | Int(d[i + 2]) << 8 | Int(d[i + 3]) }
-        func put(_ v: UInt32, _ i: Int) { withUnsafeBytes(of: v.bigEndian) { d.replaceSubrange(i..<i + 4, with: $0) } }
-        func type(_ i: Int) -> String { String(bytes: d[i + 4..<i + 8], encoding: .ascii) ?? "" }
-        func children(_ s: Int, _ e: Int) -> [(String, Int, Int)] {
-            var out: [(String, Int, Int)] = []; var i = s
-            while i + 8 <= e { let sz = u32(i); guard sz >= 8 else { break }; out.append((type(i), i, sz)); i += sz }
-            return out
-        }
-        guard let moov = children(0, d.count).first(where: { $0.0 == "moov" }),
-              let mvhd = children(moov.1 + 8, moov.1 + moov.2).first(where: { $0.0 == "mvhd" }) else { return }
-        let movieTS = u32(mvhd.1 + 20)
-        let marker = Data("still-image-time".utf8)
-        for trak in children(moov.1 + 8, moov.1 + moov.2) where trak.0 == "trak" {
-            guard d[trak.1..<trak.1 + trak.2].range(of: marker) != nil,
-                  let edts = children(trak.1 + 8, trak.1 + trak.2).first(where: { $0.0 == "edts" }),
-                  let elst = children(edts.1 + 8, edts.1 + edts.2).first(where: { $0.0 == "elst" }),
-                  let mdia = children(trak.1 + 8, trak.1 + trak.2).first(where: { $0.0 == "mdia" }),
-                  let mdhd = children(mdia.1 + 8, mdia.1 + mdia.2).first(where: { $0.0 == "mdhd" }),
-                  let stts = d[trak.1..<trak.1 + trak.2].range(of: Data("stts".utf8)) else { continue }
-            let mediaTS = u32(mdhd.1 + 20)
-            put(UInt32(max(1, mediaTS / 600)), stts.lowerBound + 16)            // the one sample lasts 1/600 s
-            var box = Data()
-            func a(_ v: UInt32) { withUnsafeBytes(of: v.bigEndian) { box.append(contentsOf: $0) } }
-            a(36); box.append(contentsOf: Array("elst".utf8)); a(0); a(2)
-            a(UInt32(seconds * Double(movieTS))); a(UInt32(bitPattern: -1)); a(65536)   // empty edit up to the key frame
-            a(UInt32(max(1, movieTS / 600))); a(0); a(65536)                          // then the marker
-            let grow = box.count - elst.2
-            d.replaceSubrange(elst.1..<elst.1 + elst.2, with: box)
-            for pos in [edts.1, trak.1, moov.1] { put(UInt32(u32(pos) + grow), pos) }
-            // if the movie header sits before the media data, the media moved: shift every chunk offset
-            if let mdat = children(0, d.count).first(where: { $0.0 == "mdat" }), mdat.1 > moov.1 {
-                let mv = children(0, d.count).first(where: { $0.0 == "moov" })!
-                var i = mv.1
-                while let r = d[i..<mv.1 + mv.2].range(of: Data("stco".utf8)) {
-                    let n = u32(r.lowerBound + 8)
-                    for k in 0..<n { let p = r.lowerBound + 12 + 4 * k; put(UInt32(u32(p) + grow), p) }
-                    i = r.upperBound
-                }
-            }
-            try? d.write(to: url)
-            return
-        }
-    }
     private var pendingStill: (input: AVAssetWriterInput, adaptor: AVAssetWriterInputMetadataAdaptor)?
-    private var retime: [ObjectIdentifier: Retime] = [:]
 
     private func stillTimeInput() -> (input: AVAssetWriterInput, adaptor: AVAssetWriterInputMetadataAdaptor)? {
         let spec: [String: Any] = [
@@ -351,6 +292,55 @@ final class LiveWall {
 
     private func run(_ web: WKWebView, _ js: String) async {
         await withCheckedContinuation { c in web.evaluateJavaScript(js) { _, _ in c.resume() } }
+    }
+
+    private func eval(_ web: WKWebView, _ js: String) async -> Int {
+        await withCheckedContinuation { c in web.evaluateJavaScript(js) { v, _ in c.resume(returning: (v as? NSNumber)?.intValue ?? 0) } }
+    }
+
+    // MARK: warm-up
+
+    private var warmed = false
+    /// The first save used to stall the app for a moment (and crackle the sound): the HEVC encoder, the AAC encoder,
+    /// Core Image and the template were all set up at once, mid-take. This does that set-up once, quietly, in the
+    /// background (at launch, and again when the wallpaper picker opens if it hasn't run yet).
+    func warmUp() {
+        guard !warmed else { return }
+        warmed = true
+        let size = size, ci = ci, template = template
+        Task.detached(priority: .utility) {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("lull-warm-\(UUID().uuidString).mov")
+            defer { try? FileManager.default.removeItem(at: url) }
+            if let t = template { _ = try? Data(contentsOf: t, options: .mappedIfSafe); _ = try? await AVURLAsset(url: t).load(.metadata) }
+            guard let w = try? AVAssetWriter(outputURL: url, fileType: .mov) else { return }
+            let v = AVAssetWriterInput(mediaType: .video, outputSettings: [
+                AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
+                AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 10_000_000],
+            ])
+            v.expectsMediaDataInRealTime = true
+            let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: v, sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: Int(size.width), kCVPixelBufferHeightKey as String: Int(size.height),
+            ])
+            let a = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 64000,
+            ])
+            guard w.canAdd(v) else { return }
+            w.add(v); if w.canAdd(a) { w.add(a) }
+            guard w.startWriting() else { return }
+            w.startSession(atSourceTime: .zero)
+            let img = CIImage(color: CIColor(red: 0.1, green: 0.02, blue: 0.04)).cropped(to: CGRect(origin: .zero, size: size))
+            for i in 0..<3 {
+                var pb: CVPixelBuffer?
+                if let pool = ad.pixelBufferPool { CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) }
+                guard let pb else { break }
+                ci.render(img, to: pb)
+                while !v.isReadyForMoreMediaData { try? await Task.sleep(nanoseconds: 2_000_000) }
+                ad.append(pb, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: 60))
+            }
+            v.markAsFinished(); a.markAsFinished()
+            await w.finishWriting()
+        }
     }
 }
 

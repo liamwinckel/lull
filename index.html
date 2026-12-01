@@ -343,6 +343,36 @@
   @keyframes pulse{0%,100%{opacity:.35}50%{opacity:.85}}
   #nogl{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:30px;text-align:center;opacity:.7}
 
+  /* ---------- Live wallpaper picker ---------- */
+  #lw{position:absolute;inset:0;z-index:40;display:flex;flex-direction:column;align-items:center;opacity:0;pointer-events:none;
+    transition:opacity .5s ease;background:radial-gradient(120% 70% at 50% 100%,color-mix(in srgb,var(--hot) 18%,transparent),transparent 70%),rgba(0,0,0,.55);
+    backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) saturate(1.2)}
+  #lw.show{opacity:1;pointer-events:auto}
+  #lw .lwin{width:min(100%,460px);box-sizing:border-box;margin-top:auto;max-height:100%;overflow-y:auto;scrollbar-width:none;color:#fff;
+    padding:calc(env(safe-area-inset-top) + 46px) 0 calc(env(safe-area-inset-bottom) + 22px);transform:translateY(30px);transition:transform .6s cubic-bezier(.16,1,.3,1)}
+  #lw.show .lwin{transform:none}
+  #lw .lwin>*:not(.lwgrid){margin-left:24px;margin-right:24px}
+  #lw .pwx{position:absolute;z-index:3;right:14px;top:calc(env(safe-area-inset-top) + 10px);width:44px;height:44px;border-radius:22px;border:none;padding:0;margin:0;
+    -webkit-appearance:none;appearance:none;display:grid;place-items:center;background:transparent;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+  #lw .pwx::before{content:"";position:absolute;inset:5px;border-radius:50%;background:rgba(255,255,255,.14);transition:background .2s}
+  #lw .pwx:active::before{background:rgba(255,255,255,.28)}
+  #lw .pwx svg{position:relative;width:14px;height:14px;stroke:#fff;stroke-width:2.2;stroke-linecap:round;fill:none}
+  #lw .pwk{font-size:11px;letter-spacing:.32em;text-transform:uppercase;opacity:.7;margin-bottom:10px}
+  #lw h2{margin:0 0 16px;font-size:30px;font-weight:300;line-height:1.15;letter-spacing:-.01em}
+  #lw h2 b{font-weight:600;background:linear-gradient(90deg,var(--cool),var(--hot));-webkit-background-clip:text;background-clip:text;color:transparent}
+  #lw .lwgrid{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;padding:4px 24px 6px;scroll-padding:0 24px;-webkit-overflow-scrolling:touch}
+  #lw .lwgrid::-webkit-scrollbar{display:none}
+  #lw .lwc{flex:none;width:104px;scroll-snap-align:start;border:none;padding:0;background:none;color:#fff;font:inherit;display:grid;gap:8px;justify-items:center;-webkit-tap-highlight-color:transparent}
+  #lw .lwc canvas{position:static;inset:auto;touch-action:auto;width:104px;height:auto;border-radius:16px;display:block;box-shadow:0 0 0 1.5px rgba(255,255,255,.14);transition:box-shadow .25s,transform .25s}
+  #lw .lwc.on canvas{box-shadow:0 0 0 2px color-mix(in srgb,var(--hot) 85%,#fff),0 8px 26px color-mix(in srgb,var(--hot) 30%,transparent)}
+  #lw .lwc:active canvas{transform:scale(.97)}
+  #lw .lwc span{font-size:12.5px;opacity:.7;transition:opacity .25s}
+  #lw .lwc.on span{opacity:1;font-weight:600}
+  #lw .pwsub{font-size:14px;opacity:.72;line-height:1.5;margin-top:14px;margin-bottom:16px;min-height:42px}
+  #lw .cta{width:calc(100% - 48px);border:none;border-radius:26px;padding:16px;font-size:16.5px;font-weight:600;color:#140808;
+    background:linear-gradient(90deg,var(--cool),var(--hot));box-shadow:0 8px 30px color-mix(in srgb,var(--hot) 40%,transparent)}
+  #lw .fine{text-align:center;font-size:11px;opacity:.45;line-height:1.6;margin-top:10px}
+  .capturing #lw{opacity:0 !important;pointer-events:none !important}
   /* ---------- Lull Premium (sample paywall) ---------- */
   #pw{position:absolute;inset:0;z-index:40;display:flex;flex-direction:column;align-items:center;opacity:0;pointer-events:none;
     transition:opacity .5s ease;background:radial-gradient(120% 70% at 50% 100%,color-mix(in srgb,var(--hot) 22%,transparent),transparent 70%),rgba(0,0,0,.55);
@@ -493,8 +523,8 @@
     </div></div>
     <div class="prem" id="lockArt" style="display:none">
       <div class="row"><span>Lock Screen lava</span><b id="laState">Wallpaper</b></div>
-      <div class="hint" style="margin:0 0 8px;font-size:11.5px;opacity:.6">Saves the look you have on now to Photos as a Live Photo. Set it as your wallpaper and it swirls each time you wake your phone.</div>
-      <div class="premb"><button id="laWall">Save as wallpaper</button><button id="laGo">Show while playing</button><button id="laRefresh">Film my current look</button><button id="mtlGo" style="display:none">Metal preview (dev)</button></div>
+      <div class="hint" style="margin:0 0 8px;font-size:11.5px;opacity:.6">Saves your look to Photos as a Live Photo, in the motion you choose. Set it as your wallpaper and it plays each time you wake your phone.</div>
+      <div class="premb"><button id="laWall">Live wallpaper</button><button id="laGo">Show while playing</button><button id="laRefresh">Film my current look</button><button id="mtlGo" style="display:none">Metal preview (dev)</button></div>
     </div>
     <div class="prem" id="prem">
       <div class="row"><span>Lull Premium</span><b id="premState">Free</b></div>
@@ -607,6 +637,14 @@
 
 <div id="laPill">Filming your Lock Screen loop · <b id="laSec">12</b>s · keep Lull open</div>
 <div id="pvPill" aria-live="polite"><span>Previewing Premium · <b id="pvSec">10</b>s</span><button id="pvGo">Keep it</button></div>
+<div id="lw" aria-hidden="true" role="dialog" aria-label="Live wallpaper"><button class="pwx" id="lwX" aria-label="Close"><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12"/></svg></button><div class="lwin">
+  <div class="pwk">Live wallpaper</div>
+  <h2>Wake up to <b>moving lava</b></h2>
+  <div class="lwgrid" id="lwGrid"></div>
+  <p class="pwsub" id="lwAbout"></p>
+  <button class="cta" id="lwGo">Save to Photos</button>
+  <div class="fine">In your colours and lamp. Then in Photos: Share › Use as Wallpaper.</div>
+</div></div>
 <div id="pw" aria-hidden="true" role="dialog" aria-label="Lull Premium"><button class="pwx" id="pwX" aria-label="Close"><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12"/></svg></button><div class="pwin">
   <div class="pwk">Lull Premium</div>
   <h2 id="pwTitle">Make the lamp <b>truly yours</b></h2>
@@ -1577,6 +1615,7 @@ function step1(dt) {
       }
       continue;
     }
+    if (b.cs) continue;   // a Live wallpaper take is moving this one (see LW below); blobs still press on each other
     b.r += (b.tr - b.r) * Math.min(1, dt * (b.fast > 0 ? 6 : 1.2)); if (b.fast > 0) b.fast -= dt;
     if (b.push) {   // strongest at the instant of the tap, then fades out: snappy but not jerky
       const w = Math.exp(-b.push.t / 0.12) * dt / 0.12; b.vx += b.push.ax * w; b.vy += b.push.ay * w; b.push.t += dt; if (b.push.t > 0.5) b.push = null;
@@ -1786,7 +1825,7 @@ function particleStep(dt, bs) {
     count++;
   }
   for (const q of blobs) {
-    if (!q.p || q.dying) continue;
+    if (!q.p || q.dying || q.cs) continue;
     if (!q.touched) q.touchT = Math.max(0, (q.touchT || 0) - dt * 0.6);   // contact memory fades, it doesn't reset
     q.touched = false;
     for (const b of big) {
@@ -1910,17 +1949,19 @@ function matchStrip() {
 }
 const arr = new Float32Array(MAX * 4), barr = new Float32Array(24 * 4), glassU = [0, 0, 0, 0], lid = new Float32Array(MAX), bxa = new Float32Array(24 * 4);
 // Native Metal renderer (iPhone app): full-resolution, up to 120 fps, HDR. The page keeps the physics and UI.
-const pwEl = $("#pw"), startEl = $("#start");
+const pwEl = $("#pw"), lwEl = $("#lw"), startEl = $("#start");
 let METAL_OK = false, metalPref = store.get("metalR", true), hdrPref = store.get("hdr", true), metalOn = false, mVis = 1, mVisT = 0;
 window.__lullMetalReady = () => { METAL_OK = true; document.querySelectorAll(".metalRow").forEach(r => r.style.display = ""); syncUI(); };
-// the page draws itself (WebGL) when the lamp is moved aside beside a menu, while filming a wallpaper, or if turned off
+// the page draws itself (WebGL) when the lamp is moved aside beside a menu, while filming a wallpaper (and while its
+// picker is open, which also has WebGL warmed up for the take), under the paywall, or if turned off
 function metalSync() {
   const want = METAL_OK && metalPref && !canvas.style.transform && !document.documentElement.classList.contains("capturing")
-    && !pwEl.classList.contains("show") && startEl.classList.contains("gone");
+    && !pwEl.classList.contains("show") && !lwEl.classList.contains("show") && startEl.classList.contains("gone");
   if (want !== metalOn) { metalOn = want; document.body.classList.toggle("metal", want); nat("metalOn", { on: want }); stripT = 0; if (want) mVis = canvas.classList.contains("fade") ? 0 : 1; }
   return metalOn;
 }
-let rdt = 0.016, audioTick2 = 0;
+let rdt = 0.016, audioTick2 = 0, glWarm = 0;
+setTimeout(() => { glWarm = 3; }, 4000);
 // slow hue drift + vibrance, done in YIQ so brightness stays put
 const _tc = [0, 0, 0];
 function tone(c) {
@@ -2002,7 +2043,10 @@ function render() {
       mergeK, ex.metal, hdrPref ? 1 : 0, 1, bulbX, bulbY, -0.368, 0.93, glassU[0], glassU[1], glassU[2], glassU[3],
       P[0], P[1], P[2], P[3], P[4], lampGeo ? 1 : 0, n, nb, mVis, 0, 0, 0,
       th0[0], th0[1], th0[2], 0, tc0[0], tc0[1], tc0[2], 0, cur.liqTop[0], cur.liqTop[1], cur.liqTop[2], 0, cur.liqBot[0], cur.liqBot[1], cur.liqBot[2], 0] });
-  } else {
+  }
+  // WebGL draws when Metal is off, and a few hidden frames now and then while it's on, so its shaders are already
+  // compiled when a wallpaper take switches to it (that first compile froze the app for a moment)
+  if (!metalOn || (glWarm > 0 && glWarm--)) {
     gl.uniform2f(U.uRes, canvas.width, canvas.height);
     gl.uniform4fv(U.uB, arr); gl.uniform1i(U.uN, n);
     gl.uniform3fv(U.uHot, th0); gl.uniform3fv(U.uCool, tc0);
@@ -2032,7 +2076,7 @@ function copyBg() {
 // if frames run slow for a while, render slightly fewer pixels (invisible on a phone screen); recover when it's smooth again
 const bootT = performance.now();
 function perfWatch(raw) {
-  if (document.hidden || raw > 0.09 || performance.now() - bootT < 3000) return;   // the first seconds are always slow (shaders warming up)
+  if (document.hidden || raw > 0.09 || performance.now() - bootT < 3000 || document.documentElement.classList.contains("capturing")) return;   // the first seconds are always slow (shaders warming up)
   if (raw > 1 / 45) { slowT += raw; fastT = 0; } else if (raw < 1 / 57) { fastT += raw; slowT = Math.max(0, slowT - raw * 0.5); }
   if ((resLock -= raw) > 0) return;
   if (slowT > 1.2 && resQ > 0.62) { resQ = Math.max(0.62, resQ - 0.12); applyRes(); slowT = 0; resLock = 2; }
@@ -2064,6 +2108,7 @@ function frame(now) {
   calmTick(rdt0);
   const k = Math.min(1, rdt0 * colourRate);
   for (const key in tgt) for (let i = 0; i < 3; i++) cur[key][i] += (tgt[key][i] - cur[key][i]) * k;
+  LW.tick(rdt0);
   rdt = dt; step(dt); render();
   if ((audioTick += rdt0) > 0.15) { audio.tick(audioTick); audioTick = 0; audio.breath(breathLvl); }
   requestAnimationFrame(frame);
@@ -3412,7 +3457,7 @@ document.addEventListener("dblclick", e => e.preventDefault());
 function heal() {
   appEl.style.display = "none"; void appEl.offsetHeight; appEl.style.display = "";
   resize();
-  $("#ver").textContent = `Lull v80 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
+  $("#ver").textContent = `Lull v81 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
 }
 let wakeLock = null;
 async function keepAwake() { try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} }
@@ -3656,7 +3701,7 @@ const PW = (() => {
     if (!PW.unlocked()) return PW.show("lock");
     closeSheet(); nat("lockart", { refresh: true });
   });
-  // Live Photo wallpaper: the native side films ~3 s full screen and saves it to Photos
+  // Live Photo wallpaper: the native side films the take (see LW) and saves it to Photos
   window.__lullWall = s => {
     wallBusy = s === "filming" || s === "saving"; paint();
     const msg = { saved: "Saved to Photos ✦ set it as your Lock Screen",
@@ -3676,9 +3721,343 @@ const PW = (() => {
   });
   wall.addEventListener("click", () => {
     if (!PW.unlocked()) return PW.show("lock");
-    closeSheet(); nat("wallpaper", {});
+    LW.open();
   });
   paint();
+})();
+
+/* ---------- Live wallpaper: scripted takes of the lava, filmed by the app as a Live Photo ----------
+   Each preset is a short choreography for the Live Photo's 1 s clip (filmed as ~3 s of real time, a gentle time-lapse).
+   Only the blobs' motion is scripted: colours, glow and the lamp or full view stay the user's own, and the physics keeps
+   running underneath (blobs still press on each other, wobble and stretch), so it still reads as liquid. Every take
+   ends on a calm, composed key frame, which becomes the still photo. The same scripts drive the little previews. */
+const LW = (() => {
+  const easeIO = p => (1 - Math.cos(Math.PI * p)) / 2;
+  const out3 = p => 1 - (1 - p) ** 3;
+  const sstep = (a, b, x) => { const k = clamp((x - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
+  const lerp = (a, b, k) => a + (b - a) * k;
+  // grows a touch past full size and eases back: 0 → 1.08 → 1, smooth all the way (no corner at the peak)
+  const popS = p => p <= 0 ? 0 : p < 0.6 ? 1.08 * out3(p / 0.6) : 1.08 - 0.08 * easeIO(Math.min(1, (p - 0.6) / 0.4));
+  // speeds up like a falling drop, then slows like wax sinking into liquid (smooth where the two meet)
+  const fallC = (c, c0) => c <= 0 ? 0 : c >= 1 ? 1 : c < c0 ? c * c / c0 : 1 - (1 - c) ** 2 / (1 - c0);
+  const rng = seed => () => { seed = seed + 0x6D2B79F5 | 0; let x = Math.imul(seed ^ seed >>> 15, 1 | seed); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; };
+
+  // The part of the screen the wallpaper shows: the centre 9:16 slice the app films, of which iOS shows the full
+  // height and trims the sides a little (the phone is taller than 9:16). In lamp view the action stays in the glass.
+  function stage(crop) {
+    const cx = W / 2, ch = crop ? crop.h : Math.min(H, W * 16 / 9), cy = crop ? crop.y : (H - ch) / 2;
+    const vis = clamp((W / H) / (9 / 16), 0.6, 1);
+    const frame = { x0: cx - W * vis / 2, w: W * vis, y0: cy, h: ch };
+    // the Dynamic Island, where it sits over the wallpaper (same place on every Island iPhone, as a share of the height)
+    const isl = { x: cx, y: cy + ch * 0.034, hh: ch * 0.021, hw: W * 0.127 };
+    if (lampGeo) return { lamp: true, cx, x0: tank.x0, w: tank.w, y0: tank.y0, h: tank.h, hw: y => halfWidthAt(y), frame, isl,
+      src: { x: cx, y: tank.y0 + 2, hh: tank.w * 0.06 } };            // in the lamp, it drips from under the cap
+    return { lamp: false, cx, x0: frame.x0, w: frame.w, y0: cy, h: ch, hw: () => frame.w / 2, frame, isl, src: isl };
+  }
+
+  // a calm, balanced arrangement for the key frame: blobs spread out (or snuggled together) in a band of the stage
+  function pack(rs, st, o) {
+    const R = rng(o.seed), n = rs.length, y0 = st.y0 + st.h * o.top, y1 = st.y0 + st.h * o.bot;
+    const ax = st.cx, ay = lerp(y0, y1, o.ay);
+    const fit = (q, r) => {
+      q[1] = clamp(q[1], y0 + r * 0.9, Math.max(y0 + r * 0.9, y1 - r * 0.9));
+      const hw = Math.max(0, st.hw(q[1]) - r * 1.05); q[0] = clamp(q[0], st.cx - hw, st.cx + hw);
+    };
+    const P = rs.map(r => { const q = [st.cx + (R() - 0.5) * st.w * 0.8, lerp(y0, y1, R())]; fit(q, r); return q; });
+    for (let it = 0; it < 320; it++) {
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+        const a = P[i], b = P[j]; let dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy);
+        if (d < 1e-3) { dx = R() - 0.5; dy = R() - 0.5; d = Math.hypot(dx, dy); }
+        const want = (rs[i] + rs[j]) * o.gap; if (d >= want) continue;
+        const m = (want - d) / d, wi = rs[j] ** 2 / (rs[i] ** 2 + rs[j] ** 2);
+        a[0] -= dx * m * wi; a[1] -= dy * m * wi; b[0] += dx * m * (1 - wi); b[1] += dy * m * (1 - wi);
+      }
+      for (let i = 0; i < n; i++) { P[i][0] += (ax - P[i][0]) * o.pull; P[i][1] += (ay - P[i][1]) * o.pull * (o.pullY || 1); fit(P[i], rs[i]); }
+    }
+    return P;
+  }
+
+  // Each plan takes the user's blob sizes and heats and the stage, and gives the actors (the user's blobs, plus any
+  // extra wax) and pose(τ, out): where each actor is at τ (0..1 through the clip), its radius and heat.
+  const PLANS = {
+    // 2. Island pour: wax wells out of the Dynamic Island, stretches on a thinning neck, lets go and falls into the lava
+    pour(rs, hs, st) {
+      const n = rs.length, S = st.src;
+      const P = pack(rs, st, { top: st.lamp ? 0.5 : 0.6, bot: 0.97, ay: 1, gap: 1.02, pull: 0.02, pullY: 1.5, seed: 3 });
+      let j = 0, best = Infinity;   // it lands on the blob nearest the middle, at the top of the heap
+      for (let i = 0; i < n; i++) { const sc = Math.abs(P[i][0] - st.cx) * 1.6 + (P[i][1] - st.y0); if (sc < best) { best = sc; j = i; } }
+      const avg = rs.reduce((a, r) => a + r, 0) / n, R = avg * 0.8, Rj = rs[j];
+      const xL = lerp(S.x, P[j][0], 0.5), dx = P[j][0] - xL, reach = (Rj + R) * 0.68;
+      const yL = P[j][1] - Math.sqrt(Math.max(reach * reach - dx * dx, (Rj * 0.3) ** 2));
+      const A = 0.34, SNAP = 0.5, LAND = 0.84, y1 = S.y + S.hh + R * 0.7, NK = 4;
+      const drop = τ => {   // the drop's centre and size
+        if (τ <= A) { const a = sstep(0, A, τ); return [S.x, lerp(S.y, y1, a), R * 0.82 * a]; }
+        const c = fallC((τ - A) / (LAND - A), 0.62);
+        return [lerp(S.x, xL, sstep(SNAP, LAND, τ)), lerp(y1, yL, c), R * lerp(0.82, 1, sstep(A, SNAP, τ))];
+      };
+      const atSnap = drop(SNAP), anchorR = S.hh * 1.15, heat = hs[j];
+      const actors = rs.map((r, i) => ({ src: i }));
+      actors.push({ heat }, { heat, p: true }); for (let k = 0; k < NK; k++) actors.push({ heat, p: true });
+      return { actors, parts: τ => sstep(0.6, 0.92, τ), merges: [{ at: 0.8, a: n, into: j }],
+        pose(τ, o) {
+          // the heap gives a little as the drop lands, then settles back
+          const bump = sstep(0.62, 0.75, τ) - sstep(0.75, 1, τ);
+          for (let i = 0; i < n; i++) {
+            const e = o[i], fo = Math.exp(-Math.hypot(P[i][0] - xL, P[i][1] - yL) / (Rj * 2.5));
+            e.x = P[i][0] + Math.sign(P[i][0] - xL) * bump * R * 0.12 * fo; e.y = P[i][1] + bump * R * 0.32 * fo; e.r = rs[i]; e.h = hs[i];
+          }
+          const D = drop(τ), d = o[n]; d.x = D[0]; d.y = D[1]; d.r = D[2]; d.h = heat;
+          // the anchor: wax still inside the Island (hidden by it), which feeds the neck and pulls back in once it lets go
+          const an = o[n + 1]; an.x = S.x; an.y = S.y; an.h = heat;
+          an.r = anchorR * sstep(0, 0.14, τ) * (1 - sstep(SNAP, SNAP + 0.12, τ));
+          const thinAll = 1 - 0.35 * sstep(A, SNAP, τ);
+          for (let k = 0; k < NK; k++) {
+            const s = (k + 1) / (NK + 1), e = o[n + 2 + k], t0 = 0.4 + 0.12 * Math.abs(s - 0.5) * 2;
+            const thin = 1 - sstep(t0, t0 + 0.1, τ);             // the middle of the neck thins first, then it snaps
+            e.h = heat; e.r = lerp(anchorR * sstep(0, 0.14, τ), D[2], s) * 0.62 * thinAll * thin;
+            if (τ < SNAP) { e.x = lerp(S.x, D[0], s); e.y = lerp(S.y, D[1], s); }
+            else if (s < 0.5) {                                   // the upper part springs back up into the Island
+              const k2 = sstep(SNAP, SNAP + 0.1, τ); e.x = lerp(lerp(S.x, atSnap[0], s), S.x, k2); e.y = lerp(lerp(S.y, atSnap[1], s), S.y, k2);
+            } else {                                              // the lower part rounds off into the falling drop
+              const k2 = 1 - sstep(SNAP, SNAP + 0.08, τ); e.x = D[0] + (lerp(S.x, atSnap[0], s) - atSnap[0]) * k2; e.y = D[1] + (lerp(S.y, atSnap[1], s) - atSnap[1]) * k2;
+            }
+          }
+        } };
+    },
+    // 3. Rising: blobs swell up from the bottom edge and rise through the frame on gentle S-curves
+    rise(rs, hs, st) {
+      const n = rs.length, R = rng(11), P = pack(rs, st, { top: st.lamp ? 0.05 : 0.26, bot: st.lamp ? 0.84 : 0.9, ay: 0.5, gap: 1.5, pull: 0.0005, seed: 11 });
+      const bot = st.lamp ? st.y0 + st.h : st.frame.y0 + st.frame.h;
+      const order = P.map((q, i) => i).sort((a, b) => P[a][1] - P[b][1]);   // the one going highest sets off first
+      const d = [], x0 = [], sw = [];
+      order.forEach((i, k) => { d[i] = n > 1 ? 0.3 * k / (n - 1) : 0.05; });
+      for (let i = 0; i < n; i++) {
+        const hw = Math.max(0, st.hw(bot - rs[i]) - rs[i]);
+        x0[i] = clamp(P[i][0] + (R() - 0.5) * st.w * 0.2, st.cx - hw, st.cx + hw);
+        sw[i] = (R() < 0.5 ? -1 : 1) * st.w * (0.03 + 0.03 * R());
+      }
+      return { actors: rs.map((r, i) => ({ src: i })), parts: τ => sstep(0.6, 0.92, τ),
+        pose(τ, o) {
+          for (let i = 0; i < n; i++) {
+            const p = clamp((τ - d[i]) / 0.62, 0, 1), m = easeIO(clamp((p - 0.1) / 0.9, 0, 1)), e = o[i];
+            e.r = rs[i] * out3(clamp(p / 0.4, 0, 1));
+            e.x = lerp(x0[i], P[i][0], m) + sw[i] * Math.sin(Math.PI * m); e.y = lerp(bot + rs[i] * 0.25, P[i][1], m);
+            e.h = lerp(Math.max(hs[i], 0.92), hs[i], m);          // hot from the bottom, cooling as it rises
+          }
+        } };
+    },
+    // 4. Pop-in: blobs appear one by one, from the middle outwards, each with a soft overshoot
+    pop(rs, hs, st) {
+      const n = rs.length, P = pack(rs, st, { top: st.lamp ? 0.06 : 0.3, bot: 0.95, ay: 0.55, gap: 1.5, pull: 0.0005, seed: 7 });
+      const mx = P.reduce((a, q) => a + q[0], 0) / n, my = P.reduce((a, q) => a + q[1], 0) / n;
+      const rank = P.map((q, i) => i).sort((a, b) => Math.hypot(P[a][0] - mx, P[a][1] - my) - Math.hypot(P[b][0] - mx, P[b][1] - my));
+      const S = n > 1 ? Math.min(0.5, 0.1 * (n - 1)) : 0, d = [];
+      rank.forEach((i, k) => { d[i] = 0.04 + (n > 1 ? S * k / (n - 1) : 0); });
+      return { actors: rs.map((r, i) => ({ src: i })), parts: τ => sstep(0.55, 0.9, τ),
+        pose(τ, o) {
+          for (let i = 0; i < n; i++) {
+            const p = clamp((τ - d[i]) / 0.34, 0, 1), e = o[i];
+            e.x = P[i][0]; e.y = P[i][1] + rs[i] * 0.2 * (1 - out3(p)); e.r = rs[i] * popS(p); e.h = hs[i];
+          }
+        } };
+    },
+    // 5. Side drift: blobs glide in from the left and right edges and melt together near the centre
+    drift(rs, hs, st) {
+      const n = rs.length, R = rng(5), P = pack(rs, st, { top: st.lamp ? 0.2 : 0.38, bot: st.lamp ? 0.9 : 0.88, ay: 0.5, gap: 0.84, pull: 0.04, seed: 5 });
+      const d = [], x0 = [], y0 = [], arc = [];
+      for (let i = 0; i < n; i++) {
+        const side = Math.abs(P[i][0] - st.cx) < 1 ? (i % 2 ? 1 : -1) : Math.sign(P[i][0] - st.cx);
+        d[i] = 0.12 * R();
+        y0[i] = clamp(P[i][1] + (R() - 0.5) * st.h * 0.3, st.y0 + rs[i], st.y0 + st.h - rs[i]);
+        x0[i] = st.lamp ? st.cx + side * (st.hw(y0[i]) + rs[i] * 0.9) : side < 0 ? -rs[i] * 1.3 : W + rs[i] * 1.3;
+        arc[i] = (R() - 0.5) * st.h * 0.08;
+      }
+      // where they meet, each smaller blob melts into a bigger neighbour it's pressed against
+      const merges = [], used = new Set(), pairs = [];
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+        const dd = Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1]); if (dd < (rs[i] + rs[j]) * 0.98) pairs.push([dd / (rs[i] + rs[j]), i, j]);
+      }
+      pairs.sort((a, b) => a[0] - b[0]);
+      for (const [, i, j] of pairs) {
+        const [big, sm] = rs[i] >= rs[j] ? [i, j] : [j, i]; if (used.has(sm) || used.has(big)) continue;
+        used.add(sm); used.add(big); merges.push({ at: Math.min(0.9, Math.max(d[i], d[j]) + 0.7 + 0.02 * merges.length), a: sm, into: big });
+      }
+      return { actors: rs.map((r, i) => ({ src: i })), merges, parts: τ => sstep(0.6, 0.92, τ),
+        pose(τ, o) {
+          for (let i = 0; i < n; i++) {
+            const m = easeIO(clamp((τ - d[i]) / 0.7, 0, 1)), e = o[i];
+            e.x = lerp(x0[i], P[i][0], m); e.y = lerp(y0[i], P[i][1], m) + arc[i] * Math.sin(Math.PI * m); e.r = rs[i]; e.h = hs[i];
+          }
+        } };
+    },
+  };
+  const live = () => blobs.filter(b => !b.p && !b.dying);
+  const build = (name, st) => { const big = live(); return big.length && PLANS[name] ? PLANS[name](big.map(b => b.tr), big.map(b => b.heat), st) : null; };
+
+  /* ---- the take: the director moves the blobs along the script, on real time ---- */
+  let run = null, saved = null, restoreT = 0;
+  function prepare(name, crop) {
+    if (run || saved) restore();
+    const st = stage(crop), big = live(), parts = blobs.filter(b => b.p && !b.dying), plan = build(name, st);
+    if (!plan) return false;
+    saved = { blobs: structuredClone(blobs), bubbles: structuredClone(bubbles), t, blobIdN, contacts: [...contacts], touch: [...touchTime] };
+    blobs = blobs.filter(b => !b.dying);                       // a merge half-way through would look odd mid-take
+    const bl = plan.actors.map(a => {
+      let b = a.src != null ? big[a.src] : null;
+      if (!b) { b = mk(st.cx, st.y0, 0.01, a.heat ?? 0.5); if (a.p) { b.p = true; b.age = 6; } blobs.push(b); }
+      b.cs = true; b.noMerge = 1e9; b.vx = b.vy = 0; b.el = null; b.push = null; b.qx = b.qy = 0; b.ssx = b.ssy = 0; delete b.trEnd;
+      return b;
+    });
+    const out = bl.map(() => ({ x: 0, y: 0, r: 0, h: 0.5 }));
+    plan.pose(0, out);
+    bl.forEach((b, i) => { const e = out[i]; b.x = e.x; b.y = e.y; b.r = b.tr = Math.max(0.01, e.r); b.heat = e.h; });
+    const pr = parts.map(b => ({ b, x: b.x, y: b.y, r: b.tr }));
+    for (const q of pr) { q.b.cs = true; q.b.noMerge = 1e9; q.b.vx = q.b.vy = 0; q.b.r = q.b.tr = 0.01; }
+    run = { plan, bl, out, pr, st, t0: 0, D: 3, prev: out.map(e => [e.x, e.y]), ph: bl.map((b, i) => i * 2.39 + 0.7) };
+    return true;
+  }
+  function tick(dt) {
+    if (!run) return;
+    const now = performance.now(), s = run.t0 ? (now - run.t0) / 1000 : 0, τ = clamp(s / run.D, 0, 1);
+    if (run.t0 && s > run.D + 10) { restore(); return; }       // the app never said it finished: don't stay scripted
+    const { plan, bl, out } = run;
+    plan.pose(τ, out);
+    if (plan.merges) for (const m of plan.merges) if (!m.done && τ >= m.at) {
+      m.done = true; const a = bl[m.a], into = bl[m.into];
+      if (a && into && a.cs && !into.dying) { a.cs = false; a.noMerge = 0; a.dying = into; a.off = null; a.mt = 0; }
+    }
+    // a stiff, critically damped spring onto the scripted path (with its velocity fed forward): no lag you can see,
+    // nothing ever snaps, and the physics' own nudges (blobs pressing on each other) blend in
+    const w = 26, A = run.st.h * 0.006, n = Math.max(1, Math.ceil(dt / 0.008)), h = dt / n;
+    bl.forEach((b, i) => {
+      if (!b.cs) return;
+      const e = out[i], drift = plan.actors[i].src != null ? A : 0;   // and a slow breath of drift, so nothing sits dead still
+      const tx = e.x + drift * Math.sin(s * 1.1 + run.ph[i]), ty = e.y + drift * 0.8 * Math.cos(s * 0.9 + run.ph[i] * 1.7);
+      const pv = run.prev[i], tvx = dt > 0 ? (tx - pv[0]) / dt : 0, tvy = dt > 0 ? (ty - pv[1]) / dt : 0; pv[0] = tx; pv[1] = ty;
+      if (!run.t0) { b.x = tx; b.y = ty; b.vx = b.vy = 0; }
+      else for (let k = 0; k < n; k++) {
+        b.vx += (w * w * (tx - b.x) + 2 * w * (tvx - b.vx)) * h; b.vy += (w * w * (ty - b.y) + 2 * w * (tvy - b.vy)) * h;
+        b.x += b.vx * h; b.y += b.vy * h;
+      }
+      b.r = b.tr = Math.max(0.01, e.r); b.heat = e.h;
+    });
+    const f = plan.parts ? plan.parts(τ) : 1;                  // the user's little droplets fade back in at the end
+    for (const q of run.pr) { q.b.x = q.x; q.b.y = q.y; q.b.vx = q.b.vy = 0; q.b.r = q.b.tr = Math.max(0.01, q.r * f); }
+  }
+  // after the take, the user's lamp comes back exactly as it was (every blob, droplet, bubble and the clock), under a soft fade
+  function restore() {
+    clearTimeout(restoreT); restoreT = 0;
+    if (saved) {
+      const sv = saved; saved = null;
+      blobs = sv.blobs; bubbles = sv.bubbles; t = sv.t; blobIdN = sv.blobIdN;
+      contacts.clear(); sv.contacts.forEach(k => contacts.add(k)); touchTime.clear(); sv.touch.forEach(([k, v]) => touchTime.set(k, v));
+    }
+    run = null;
+  }
+  window.__lullChoreo = (name, cy, ch) => {
+    if (!build(name, stage(null))) return 0;
+    canvas.classList.add("fade");                               // swap the lamp for the take's first frame out of sight
+    setTimeout(() => { prepare(name, ch ? { y: cy, h: ch } : null); canvas.classList.remove("fade"); }, 380);
+    return 1;
+  };
+  window.__lullChoreoGo = D => { if (run) { run.t0 = performance.now(); run.D = D || 3; } };
+  window.__lullChoreoEnd = () => {
+    if (!run && !saved) return;
+    canvas.classList.add("fade");
+    clearTimeout(restoreT); restoreT = setTimeout(() => { restore(); canvas.classList.remove("fade"); }, 420);
+  };
+
+  /* ---- the picker: a sheet of presets, each with a small looping preview in the user's colours ---- */
+  const LIST = [
+    ["lamp", "My lamp", "Films your lava just as it's moving now."],
+    ["pour", "Island pour", "Wax wells out of the Dynamic Island, stretches, lets go and drops into the lava."],
+    ["rise", "Rising", "Blobs swell up from the bottom and rise through the frame."],
+    ["pop", "Pop-in", "Blobs bloom in one by one with a soft bounce."],
+    ["drift", "Side drift", "Blobs glide in from both sides and melt together in the middle."],
+  ];
+  const el = $("#lw"), grid = $("#lwGrid"), about = $("#lwAbout");
+  let pick = store.get("lwPick", "pour"), pv = [], raf = 0, pt0 = 0, flip = 0;
+  if (!LIST.some(l => l[0] === pick)) pick = "pour";
+  for (const [k, name] of LIST) {
+    const b = document.createElement("button"); b.className = "lwc"; b.dataset.k = k;
+    b.innerHTML = `<canvas width="90" height="195"></canvas><span>${name}</span>`;
+    b.onclick = () => { pick = k; store.set("lwPick", k); mark(); haptic("light"); };
+    grid.appendChild(b);
+  }
+  function mark() {
+    for (const b of grid.children) b.classList.toggle("on", b.dataset.k === pick);
+    const it = LIST.find(l => l[0] === pick);
+    about.textContent = pick === "pour" && lampGeo ? "Wax wells out from under the cap, stretches, lets go and drops into the lava." : it[2];
+  }
+  // a tiny metaball painter: the same field idea as the lamp, drawn per pixel into a small canvas
+  function paint(cv, A, st, col) {
+    const c = cv.getContext("2d"), w = cv.width, hgt = cv.height, F = st.frame, k = F.w / w, img = c.createImageData(w, hgt), d = img.data;
+    const P = A.filter(a => a.r > 0.4).map(a => [(a.x - F.x0) / k, (a.y - F.y0) / k, (a.r / k) ** 2, a.h]);
+    const [hot, cool, top, bot] = col, n = P.length;
+    for (let y = 0, i = 0; y < hgt; y++) {
+      const yy = 1 - y / hgt, wy = F.y0 + y * k;
+      let inG = 1, hw = 0;
+      if (st.lamp) { const yn = (wy - tank.y0) / tank.h; hw = yn < 0 || yn > 1 ? -1 : st.hw(wy) / k; }
+      for (let x = 0; x < w; x++, i += 4) {
+        let f = 0, fh = 0;
+        for (let q = 0; q < n; q++) { const p = P[q], dx = x - p[0], dy = y - p[1], v = p[2] / (dx * dx + dy * dy + 0.3); f += v; fh += v * p[3]; }
+        const ht = f > 0 ? fh / f : 0.5, ins = sstep(0.82, 1.15, f), sh = 0.7 + 0.5 * clamp((f - 1) * 0.6, 0, 1), gl = 0.32 * Math.min(1, f) ** 2 * (1 - ins);
+        if (st.lamp) { const dx = Math.abs(x - (st.cx - F.x0) / k); inG = hw < 0 ? 0 : 1 - sstep(hw - 0.8, hw + 0.6, dx); }
+        for (let ch = 0; ch < 3; ch++) {
+          const wax = cool[ch] + (hot[ch] - cool[ch]) * ht, liq = bot[ch] + (top[ch] - bot[ch]) * yy;
+          const v = (liq + wax * gl) * (1 - ins) + wax * sh * ins;
+          d[i + ch] = clamp(v * inG + 0.02 * (1 - inG), 0, 1) * 255;
+        }
+        d[i + 3] = 255;
+      }
+    }
+    c.putImageData(img, 0, 0);
+    // the Dynamic Island over the wallpaper, for scale
+    const I = st.isl; c.fillStyle = "#000"; c.beginPath();
+    if (c.roundRect) c.roundRect((I.x - I.hw - F.x0) / k, (I.y - I.hh - F.y0) / k, I.hw * 2 / k, I.hh * 2 / k, I.hh / k); c.fill();
+  }
+  function setupPreviews() {
+    const st = stage(null);
+    pv = [...grid.children].map(b => {
+      const cv = b.querySelector("canvas"), hgt = Math.round(90 * st.frame.h / st.frame.w);
+      if (cv.height !== hgt) cv.height = hgt;
+      const plan = b.dataset.k === "lamp" ? null : build(b.dataset.k, st);
+      return { k: b.dataset.k, cv, plan, st, out: plan ? plan.actors.map(() => ({ x: 0, y: 0, r: 0, h: 0.5 })) : null,
+        o0: plan ? plan.actors.map(() => ({ x: 0, y: 0, r: 0, h: 0.5 })) : null };
+    });
+  }
+  const PLAY = 1.6, HOLD = 1.4, XF = 0.45;                     // the take, a rest on the key frame, a soft dissolve back
+  function loop(now) {
+    raf = requestAnimationFrame(loop);
+    if ((flip ^= 1)) return;                                    // 30 fps is plenty for these
+    const col = [tone(cur.hot), tone(cur.cool), cur.liqTop, cur.liqBot], cyc = ((now - pt0) / 1000) % (PLAY + HOLD + XF);
+    for (const p of pv) {
+      if (!p.plan) { paint(p.cv, live().map(b => ({ x: b.x, y: b.y, r: b.r, h: b.heat })), p.st, col); continue; }
+      p.plan.pose(Math.min(1, cyc / PLAY), p.out);
+      let A = p.out;
+      if (cyc > PLAY + HOLD) {   // blend the end into the start: radii by area, so wax that stays put doesn't flicker
+        const x = easeIO((cyc - PLAY - HOLD) / XF); p.plan.pose(0, p.o0);
+        A = [...p.out.map(e => ({ ...e, r: e.r * Math.sqrt(1 - x) })), ...p.o0.map(e => ({ ...e, r: e.r * Math.sqrt(x) }))];
+      }
+      paint(p.cv, A, p.st, col);
+    }
+  }
+  function open() {
+    setupPreviews(); mark();
+    el.classList.add("show"); el.setAttribute("aria-hidden", "false");
+    glWarm = 4; nat("wallWarm", {});                            // get the camera side ready while they choose
+    pt0 = performance.now(); cancelAnimationFrame(raf); raf = requestAnimationFrame(loop);
+  }
+  function close() { el.classList.remove("show"); el.setAttribute("aria-hidden", "true"); cancelAnimationFrame(raf); raf = 0; }
+  $("#lwX").addEventListener("click", close);
+  el.addEventListener("click", e => { if (e.target === el) close(); });
+  $("#lwGo").addEventListener("click", () => {
+    close();
+    if (!PW.unlocked()) return PW.show("lock");
+    closeSheet(); nat("wallpaper", { preset: pick });
+  });
+  window.__lullWallPick = open;
+  return { tick, open, close };
 })();
 
 $("#start").addEventListener("click", () => {

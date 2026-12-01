@@ -28,10 +28,16 @@ You're picking this up from a cloud session that couldn't run macOS tools. You c
     - Content identifier on both halves.
   - `LiveTemplate.mov` is the live-photo-info and still-image-time tracks stripped from a Live Photo made by the intoLive app (the shared public template: 60 samples, 1 s).
   - A Live Photo made by intoLive **does** work as a moving wallpaper on Liam's phone (iOS 27.2.1). Its MOV is the reference.
-  - Last bug found: AVAssetWriter wrote the still-image-time sample at 0 s, spanning the whole clip. intoLive's file has an empty edit to 0.5 s, then a 1/600 s sample.
+  - **Update 2026-12-01:** the metadata tracks are no longer written by AVAssetWriter. The movie is written with video (track 1) and silent audio (track 2) only. `Native/LiveMux.swift` then splices the template's two `trak` boxes and their `mdat` in byte for byte, as tracks 3 and 4, like the camera. Edit lists are rescaled to our movie timescale and chunk offsets are moved. Tested on the Mac: AVFoundation reads the still marker at 0.5 s, the same as the template. `placeStillMarker` and the retiming were removed. Built and installed on Liam's iPhone; waiting on his test.
+  - Earlier bug (superseded): AVAssetWriter wrote the still-image-time sample at 0 s, spanning the whole clip. intoLive's file has an empty edit to 0.5 s, then a 1/600 s sample.
     - `placeStillMarker(in:at:)` now rewrites that track's `elst` and `stts` after writing. This is untested on device.
     - A hand-patched test pair is in `~/Downloads/lull-test/` (IMG_8344.HEIC + .MOV). Ask Liam whether it animated when AirDropped to the phone.
-- **Known bug:** the first "Save as wallpaper" after launch can freeze the app for a moment and distort the sound. It's probably one-time setup all at once: switching the lamp back to the WebGL renderer, warming up the HEVC encoder, loading the template. Pre-warm these, or move the work off the main thread.
+- **Live wallpaper library (2026-12-01):** "Live wallpaper" opens a picker (`#lw` / `LW` in index.html) with looping previews: My lamp, Island pour, Rising, Pop-in, Side drift.
+  - A preset is a scripted take: `__lullChoreo(name, cropY, cropH)` sets up its first frame, `__lullChoreoGo(seconds)` starts it, `__lullChoreoEnd()` restores the user's lamp exactly (blobs, droplets, bubbles, clock) under a fade.
+  - Scripted blobs carry `cs`: the director springs them along the script on real time; the single-blob physics skips them, blob-to-blob pressing still applies.
+  - The clip stays 1 s / 60 fps (filmed over 3 s). Scripted takes use the last frame as the key photo; "My lamp" keeps the frame at 0.5 s.
+  - Debug builds: launch with `LULL_WALL=<preset>` in the environment to save that take a few seconds in (simulator or `devicectl --environment-variables`).
+- **First-save freeze (fixed):** `LiveWall.warmUp()` sets up HEVC, AAC, Core Image and the template in the background 6 s after launch and when the picker opens. The page also draws a few hidden WebGL frames, and draws with WebGL while the picker is open, so the renderer switch for the take is already warm.
 
 ## Suggested next steps
 1. `brew install exiftool` (and `ffmpeg` if missing). Compare the newest Lull export against the intoLive reference.

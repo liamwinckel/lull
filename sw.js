@@ -1,4 +1,4 @@
-const CACHE = "lull-v80";
+const CACHE = "lull-v81";
 const FILES = ["./", "index.html", "manifest.webmanifest", "icon-v3-180.png", "icon-v3-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener("activate", e => {

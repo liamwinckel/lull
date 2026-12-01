@@ -94,6 +94,14 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
             sendLockArt()
             // Live Photo wallpaper: progress back to the lamp (filming / saving / saved / denied / failed)
             LiveWall.shared.onState = { [weak self] st in self?.run("window.__lullWall && window.__lullWall('\(st)')") }
+            // set the wallpaper encoders up quietly once the lamp has settled, so the first save doesn't stall
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { LiveWall.shared.warmUp() }
+            #if DEBUG
+            // test builds: `LULL_WALL=<preset>` in the launch environment saves that Live wallpaper a few seconds in
+            if let p = ProcessInfo.processInfo.environment["LULL_WALL"], let w = webView {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { Task { await LiveWall.shared.save(from: w, preset: p) } }
+            }
+            #endif
             // the lava is drawn natively (Metal) underneath the page; the page goes see-through over it
             if let w = webView, LavaRenderer.shared.view == nil {
                 LavaRenderer.shared.attach(to: w)
@@ -153,7 +161,10 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
             #else
             let ok = Store.shared.premium
             #endif
-            if ok, let w = webView { Task { await LiveWall.shared.save(from: w) } }
+            if ok, let w = webView { let p = b["preset"] as? String ?? "lamp"; Task { await LiveWall.shared.save(from: w, preset: p) } }
+
+        case "wallWarm":
+            LiveWall.shared.warmUp()
 
         case "metal":
             // debug-only proof of concept: the lamp drawn natively with Metal, on top of the web lamp
