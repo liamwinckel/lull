@@ -368,7 +368,10 @@
   #lw .lwc:active canvas{transform:scale(.97)}
   #lw .lwc span{font-size:12.5px;opacity:.7;transition:opacity .25s}
   #lw .lwc.on span{opacity:1;font-weight:600}
-  #lw .pwsub{font-size:14px;opacity:.72;line-height:1.5;margin-top:14px;margin-bottom:16px;min-height:42px}
+  #lw .pwsub{font-size:14px;opacity:.72;line-height:1.5;margin-top:14px;margin-bottom:10px;min-height:42px}
+  #lw .lwspd{display:flex;align-items:center;gap:12px;margin-bottom:18px;font-size:12px}
+  #lw .lwspd span{opacity:.6}
+  #lw .lwspd input{flex:1;accent-color:var(--hot)}
   #lw .cta{width:calc(100% - 48px);border:none;border-radius:26px;padding:16px;font-size:16.5px;font-weight:600;color:#140808;
     background:linear-gradient(90deg,var(--cool),var(--hot));box-shadow:0 8px 30px color-mix(in srgb,var(--hot) 40%,transparent)}
   #lw .fine{text-align:center;font-size:11px;opacity:.45;line-height:1.6;margin-top:10px}
@@ -642,6 +645,7 @@
   <h2>Wake up to <b>moving lava</b></h2>
   <div class="lwgrid" id="lwGrid"></div>
   <p class="pwsub" id="lwAbout"></p>
+  <div class="lwspd"><span>Slow</span><input type="range" id="lwSpeed" min="0" max="1" step="0.01" aria-label="Speed"><span>Fast</span></div>
   <button class="cta" id="lwGo">Save to Photos</button>
   <div class="fine">In your colours and lamp. Then in Photos: Share › Use as Wallpaper.</div>
 </div></div>
@@ -3783,9 +3787,10 @@ const LW = (() => {
   // extra wax) and pose(τ, out): where each actor is at τ (0..1 through the clip), its radius and heat.
   const PLANS = {
     // 2. Island pour: wax wells out of the Dynamic Island, stretches on a thinning neck, lets go and falls into the lava
-    pour(rs, hs, st) {
+    pour(rs, hs, st, amp = 1) {
       const n = rs.length, S = st.src;
-      const P = pack(rs, st, { top: st.lamp ? 0.45 : 0.5, bot: 0.97, ay: 1, gap: 1.02, pull: 0.02, pullY: 1.5, seed: 3 });
+      // separate blobs resting in the lower part (touching ones would melt into one mass with high Merging)
+      const P = pack(rs, st, { top: (st.lamp ? 0.45 : 0.5) - 0.2 * (1 - amp), bot: 0.97, ay: 0.85, gap: 1.18, pull: 0.012, pullY: 1.3, seed: 3 });
       let j = 0, best = Infinity;   // it lands on the blob nearest the middle, at the top of the heap
       for (let i = 0; i < n; i++) { const sc = Math.abs(P[i][0] - st.cx) * 1.6 + (P[i][1] - st.y0); if (sc < best) { best = sc; j = i; } }
       const avg = rs.reduce((a, r) => a + r, 0) / n, R = avg * 0.8, Rj = rs[j];
@@ -3865,7 +3870,7 @@ const LW = (() => {
     },
     // 5. Side drift: blobs glide in from the left and right edges and melt together near the centre
     drift(rs, hs, st) {
-      const n = rs.length, R = rng(5), P = pack(rs, st, { top: st.lamp ? 0.2 : 0.38, bot: st.lamp ? 0.9 : 0.88, ay: 0.5, gap: 0.84, pull: 0.04, seed: 5 });
+      const n = rs.length, R = rng(5), P = pack(rs, st, { top: st.lamp ? 0.15 : 0.36, bot: st.lamp ? 0.92 : 0.9, ay: 0.5, gap: 1.12, pull: 0.012, seed: 5 });
       const d = [], x0 = [], y0 = [], arc = [];
       for (let i = 0; i < n; i++) {
         const side = Math.abs(P[i][0] - st.cx) < 1 ? (i % 2 ? 1 : -1) : Math.sign(P[i][0] - st.cx);
@@ -3880,8 +3885,15 @@ const LW = (() => {
         const dd = Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1]); if (dd < (rs[i] + rs[j]) * 0.98) pairs.push([dd / (rs[i] + rs[j]), i, j]);
       }
       pairs.sort((a, b) => a[0] - b[0]);
-      for (const [, i, j] of pairs) {
+      // only the closest pair melts together (the rest stay separate blobs): pull those two into each other
+      for (const [, i, j] of pairs.length ? pairs : (() => {
+        let b = null; for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) { const q = Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1]) / (rs[i] + rs[j]); if (!b || q < b[0]) b = [q, i, j]; }
+        return b ? [b] : [];
+      })()) {
+        if (merges.length) break;
         const [big, sm] = rs[i] >= rs[j] ? [i, j] : [j, i]; if (used.has(sm) || used.has(big)) continue;
+        const dx = P[sm][0] - P[big][0], dy = P[sm][1] - P[big][1], dd = Math.hypot(dx, dy) || 1, want = (rs[i] + rs[j]) * 0.72;
+        P[sm][0] = P[big][0] + dx / dd * want; P[sm][1] = P[big][1] + dy / dd * want;
         used.add(sm); used.add(big); merges.push({ at: Math.min(0.96, Math.max(d[i], d[j]) + 0.84 + 0.02 * merges.length), a: sm, into: big });
       }
       return { actors: rs.map((r, i) => ({ src: i })), merges, parts: τ => sstep(0.6, 0.92, τ),
@@ -3894,7 +3906,23 @@ const LW = (() => {
     },
   };
   const live = () => blobs.filter(b => !b.p && !b.dying);
-  const build = (name, st) => { const big = live(); return big.length && PLANS[name] ? PLANS[name](big.map(b => b.tr), big.map(b => b.heat), st) : null; };
+  // Speed (the picker's slider): the clip's length is fixed (the Lock Screen plays 0.5 s of it, slowed), so faster
+  // finishes the motion sooner and rests on the key frame, and slower shortens the journey (blobs start nearer home).
+  const speed = () => { const s = clamp(store.get("lwSpeed", 0.5), 0, 1); return s < 0.5 ? { amp: 1 - (0.5 - s) * 1.3, k: 1 } : { amp: 1, k: 1 + (s - 0.5) * 1.6 }; };
+  const build = (name, st) => {
+    const big = live(); if (!big.length || !PLANS[name]) return null;
+    const { amp, k } = speed(), plan = PLANS[name](big.map(b => b.tr), big.map(b => b.heat), st, amp), base = plan.pose;
+    const fin = plan.actors.map(() => ({ x: 0, y: 0, r: 0, h: 0.5 })); base(1, fin);
+    plan.pose = (τ, o) => {
+      base(Math.min(1, τ * k), o);
+      if (amp < 1 && name !== "pour") for (let i = 0; i < o.length; i++) {
+        const e = o[i], f = fin[i]; e.x = f.x + (e.x - f.x) * amp; e.y = f.y + (e.y - f.y) * amp; e.r = f.r + (e.r - f.r) * amp;
+      }
+    };
+    if (plan.merges) for (const m of plan.merges) m.at = Math.min(0.98, m.at / k);
+    if (plan.parts) { const pf = plan.parts; plan.parts = τ => pf(Math.min(1, τ * k)); }
+    return plan;
+  };
 
   /* ---- the take: the director moves the blobs along the script, on real time ---- */
   let run = null, saved = null, restoreT = 0;
@@ -4004,8 +4032,8 @@ const LW = (() => {
       if (st.lamp) { const yn = (wy - tank.y0) / tank.h; hw = yn < 0 || yn > 1 ? -1 : st.hw(wy) / k; }
       for (let x = 0; x < w; x++, i += 4) {
         let f = 0, fh = 0;
-        for (let q = 0; q < n; q++) { const p = P[q], dx = x - p[0], dy = y - p[1], v = p[2] / (dx * dx + dy * dy + 0.3); f += v; fh += v * p[3]; }
-        const ht = f > 0 ? fh / f : 0.5, ins = sstep(0.82, 1.15, f), sh = 0.7 + 0.5 * clamp((f - 1) * 0.6, 0, 1), gl = 0.32 * Math.min(1, f) ** 2 * (1 - ins);
+        for (let q = 0; q < n; q++) { const p = P[q], dx = x - p[0], dy = y - p[1]; let v = p[2] / (dx * dx + dy * dy + 0.3); v *= v; f += v; fh += v * p[3]; }   // squared: crisp edges, only touching blobs join
+        const ht = f > 0 ? fh / f : 0.5, ins = sstep(0.8, 1.2, f), sh = 0.7 + 0.5 * clamp((Math.sqrt(f) - 1) * 0.8, 0, 1), gl = 0.3 * Math.min(1, Math.sqrt(f)) ** 3 * (1 - ins);
         if (st.lamp) { const dx = Math.abs(x - (st.cx - F.x0) / k); inG = hw < 0 ? 0 : 1 - sstep(hw - 0.8, hw + 0.6, dx); }
         for (let ch = 0; ch < 3; ch++) {
           const wax = cool[ch] + (hot[ch] - cool[ch]) * ht, liq = bot[ch] + (top[ch] - bot[ch]) * yy;
@@ -4030,7 +4058,8 @@ const LW = (() => {
         o0: plan ? plan.actors.map(() => ({ x: 0, y: 0, r: 0, h: 0.5 })) : null };
     });
   }
-  const PLAY = 1.3, HOLD = 1.6, XF = 0.45;                     // the take (about as long as the Lock Screen plays it), a rest, a dissolve back
+  // the pace the Lock Screen shows it: a 0.4 s fade from the still into the clip, its first half over ~1.3 s, then the still
+  const PLAY = 1.3, HOLD = 1.8, XF = 0.4;
   function loop(now) {
     raf = requestAnimationFrame(loop);
     if ((flip ^= 1)) return;                                    // 30 fps is plenty for these
@@ -4054,6 +4083,9 @@ const LW = (() => {
   }
   function close() { el.classList.remove("show"); el.setAttribute("aria-hidden", "true"); cancelAnimationFrame(raf); raf = 0; }
   $("#lwX").addEventListener("click", close);
+  const spd = $("#lwSpeed"); spd.value = store.get("lwSpeed", 0.5);
+  spd.addEventListener("input", () => { store.set("lwSpeed", +spd.value); setupPreviews(); });
+  spd.addEventListener("change", () => { pt0 = performance.now() - (PLAY + HOLD) * 1000; });   // replay from the start once let go
   // keep touches inside the picker (so its row of presets scrolls, and nothing stirs the lava behind it)
   ["pointerdown", "pointermove", "pointerup", "touchstart", "touchmove", "touchend"].forEach(t => el.addEventListener(t, e => e.stopPropagation()));
   el.addEventListener("click", e => { if (e.target === el) close(); });
