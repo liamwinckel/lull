@@ -101,6 +101,10 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
             if let p = ProcessInfo.processInfo.environment["LULL_WALL"], let w = webView {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 4) { Task { await LiveWall.shared.save(from: w, preset: p) } }
             }
+            // test builds: `LULL_JS=<script>` runs that script in the page a few seconds in (App Store screenshots)
+            if let js = ProcessInfo.processInfo.environment["LULL_JS"] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.run(js) }
+            }
             #endif
             // the lava is drawn natively (Metal) underneath the page; the page goes see-through over it
             if let w = webView, LavaRenderer.shared.view == nil {

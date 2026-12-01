@@ -84,7 +84,7 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         hud.numberOfLines = 1; hud.textAlignment = .center; hud.isUserInteractionEnabled = false
         hud.frame = CGRect(x: 0, y: web.safeAreaInsets.top + 2, width: web.bounds.width, height: 14)
         hud.autoresizingMask = [.flexibleWidth]
-        web.addSubview(hud)
+        if ProcessInfo.processInfo.environment["LULL_JS"] == nil { web.addSubview(hud) }   // no readout while taking App Store screenshots
         #endif
         applySize()
         updateRate()
