@@ -219,7 +219,58 @@ final class LiveWall {
             if let silence { group.addTask { await silence.run() } }
         }
         await writer.finishWriting()
-        return writer.status == .completed
+        guard writer.status == .completed else { return false }
+        placeStillMarker(in: out, at: stillAt)
+        return true
+    }
+
+    /// AVAssetWriter puts a lone metadata sample at 0 s and stretches it over the clip. iOS needs the
+    /// still-image marker *at* the key frame (like the camera: an empty edit up to it, then a 1/600 s sample).
+    /// This rewrites that track's edit list and sample length in place.
+    private func placeStillMarker(in url: URL, at seconds: Double) {
+        guard var d = try? Data(contentsOf: url) else { return }
+        func u32(_ i: Int) -> Int { Int(d[i]) << 24 | Int(d[i + 1]) << 16 | Int(d[i + 2]) << 8 | Int(d[i + 3]) }
+        func put(_ v: UInt32, _ i: Int) { withUnsafeBytes(of: v.bigEndian) { d.replaceSubrange(i..<i + 4, with: $0) } }
+        func type(_ i: Int) -> String { String(bytes: d[i + 4..<i + 8], encoding: .ascii) ?? "" }
+        func children(_ s: Int, _ e: Int) -> [(String, Int, Int)] {
+            var out: [(String, Int, Int)] = []; var i = s
+            while i + 8 <= e { let sz = u32(i); guard sz >= 8 else { break }; out.append((type(i), i, sz)); i += sz }
+            return out
+        }
+        guard let moov = children(0, d.count).first(where: { $0.0 == "moov" }),
+              let mvhd = children(moov.1 + 8, moov.1 + moov.2).first(where: { $0.0 == "mvhd" }) else { return }
+        let movieTS = u32(mvhd.1 + 20)
+        let marker = Data("still-image-time".utf8)
+        for trak in children(moov.1 + 8, moov.1 + moov.2) where trak.0 == "trak" {
+            guard d[trak.1..<trak.1 + trak.2].range(of: marker) != nil,
+                  let edts = children(trak.1 + 8, trak.1 + trak.2).first(where: { $0.0 == "edts" }),
+                  let elst = children(edts.1 + 8, edts.1 + edts.2).first(where: { $0.0 == "elst" }),
+                  let mdia = children(trak.1 + 8, trak.1 + trak.2).first(where: { $0.0 == "mdia" }),
+                  let mdhd = children(mdia.1 + 8, mdia.1 + mdia.2).first(where: { $0.0 == "mdhd" }),
+                  let stts = d[trak.1..<trak.1 + trak.2].range(of: Data("stts".utf8)) else { continue }
+            let mediaTS = u32(mdhd.1 + 20)
+            put(UInt32(max(1, mediaTS / 600)), stts.lowerBound + 16)            // the one sample lasts 1/600 s
+            var box = Data()
+            func a(_ v: UInt32) { withUnsafeBytes(of: v.bigEndian) { box.append(contentsOf: $0) } }
+            a(36); box.append(contentsOf: Array("elst".utf8)); a(0); a(2)
+            a(UInt32(seconds * Double(movieTS))); a(UInt32(bitPattern: -1)); a(65536)   // empty edit up to the key frame
+            a(UInt32(max(1, movieTS / 600))); a(0); a(65536)                          // then the marker
+            let grow = box.count - elst.2
+            d.replaceSubrange(elst.1..<elst.1 + elst.2, with: box)
+            for pos in [edts.1, trak.1, moov.1] { put(UInt32(u32(pos) + grow), pos) }
+            // if the movie header sits before the media data, the media moved: shift every chunk offset
+            if let mdat = children(0, d.count).first(where: { $0.0 == "mdat" }), mdat.1 > moov.1 {
+                let mv = children(0, d.count).first(where: { $0.0 == "moov" })!
+                var i = mv.1
+                while let r = d[i..<mv.1 + mv.2].range(of: Data("stco".utf8)) {
+                    let n = u32(r.lowerBound + 8)
+                    for k in 0..<n { let p = r.lowerBound + 12 + 4 * k; put(UInt32(u32(p) + grow), p) }
+                    i = r.upperBound
+                }
+            }
+            try? d.write(to: url)
+            return
+        }
     }
     private var pendingStill: (input: AVAssetWriterInput, adaptor: AVAssetWriterInputMetadataAdaptor)?
     private var retime: [ObjectIdentifier: Retime] = [:]
