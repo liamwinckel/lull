@@ -174,10 +174,12 @@ final class LiveWall {
                     pairs.append((i, o))
                     // retime: the camera's per-frame track is squeezed into our clip; the still marker goes to stillAt
                     let r = (try? await tr.load(.timeRange)) ?? CMTimeRange(start: .zero, duration: CMTime(seconds: 1, preferredTimescale: 600))
+                    // (left untouched when the template already fits: a straight copy keeps timing exactly)
                     if r.duration.seconds < 0.05 {
-                        retime[ObjectIdentifier(i)] = .at(CMTime(seconds: stillAt, preferredTimescale: 600))
+                        if abs(r.start.seconds - stillAt) > 0.01 { retime[ObjectIdentifier(i)] = .at(CMTime(seconds: stillAt, preferredTimescale: 600)) }
                     } else {
-                        retime[ObjectIdentifier(i)] = .scale(clipSeconds / max(r.duration.seconds + r.start.seconds, 0.1))
+                        let k = clipSeconds / max(r.duration.seconds + r.start.seconds, 0.1)
+                        if abs(k - 1) > 0.01 { retime[ObjectIdentifier(i)] = .scale(k) }
                     }
                 }
                 readers.append(mReader)
