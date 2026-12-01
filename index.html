@@ -340,14 +340,14 @@
   #nogl{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:30px;text-align:center;opacity:.7}
 
   /* ---------- Lull Premium (sample paywall) ---------- */
-  #pw{position:absolute;inset:0;z-index:40;display:flex;align-items:flex-end;justify-content:center;opacity:0;pointer-events:none;
+  #pw{position:absolute;inset:0;z-index:40;display:flex;flex-direction:column;align-items:center;opacity:0;pointer-events:none;
     transition:opacity .5s ease;background:radial-gradient(120% 70% at 50% 100%,color-mix(in srgb,var(--hot) 22%,transparent),transparent 70%),rgba(0,0,0,.55);
     backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) saturate(1.2)}
   #pw.show{opacity:1;pointer-events:auto}
-  #pw .pwin{width:min(100%,440px);box-sizing:border-box;padding:28px 24px calc(env(safe-area-inset-bottom) + 22px);color:#fff;
+  #pw .pwin{width:min(100%,440px);box-sizing:border-box;margin-top:auto;max-height:100%;overflow-y:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:calc(env(safe-area-inset-top) + 46px) 24px calc(env(safe-area-inset-bottom) + 22px);color:#fff;
     transform:translateY(30px);transition:transform .6s cubic-bezier(.16,1,.3,1)}
   #pw.show .pwin{transform:none}
-  #pw .pwx{position:absolute;right:14px;top:calc(env(safe-area-inset-top) + 10px);width:44px;height:44px;border-radius:22px;border:none;padding:0;margin:0;
+  #pw .pwx{position:absolute;z-index:3;right:14px;top:calc(env(safe-area-inset-top) + 10px);width:44px;height:44px;border-radius:22px;border:none;padding:0;margin:0;
     -webkit-appearance:none;appearance:none;display:grid;place-items:center;background:transparent;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
   #pw .pwx::before{content:"";position:absolute;inset:5px;border-radius:50%;background:rgba(255,255,255,.14);transition:background .2s}
   #pw .pwx:active::before{background:rgba(255,255,255,.28)}
@@ -380,6 +380,11 @@
   .premb button{border:none;border-radius:14px;padding:8px 12px;font:inherit;font-size:12.5px;color:#fff;background:rgba(255,255,255,.1)}
   .premb #premGo{color:#140808;background:var(--hot,#ffb347);font-weight:600}
   .nonative .prem{display:none}
+  /* while Lull films the Lock Screen loop, only the lava shows */
+  .capturing #controls,.capturing #sheet,.capturing #toast,.capturing #pvPill,.capturing #pw,.capturing .hud,.capturing #start{opacity:0 !important;pointer-events:none !important;transition:opacity .4s}
+  #laPill{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 18px);z-index:56;transform:translateX(-50%);padding:9px 16px;border-radius:24px;
+    font-size:13px;color:#fff;background:rgba(16,10,16,.7);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);opacity:0;pointer-events:none;transition:opacity .4s;white-space:nowrap}
+  .capturing #laPill{opacity:1}
   #pw .pwcode{display:none;gap:8px;margin-top:10px}
   #pw .pwcode.show{display:flex}
   #pw .pwcode input{flex:1;min-width:0;border:none;border-radius:16px;padding:12px 14px;font:inherit;font-size:16px;letter-spacing:.12em;text-transform:uppercase;color:#fff;background:rgba(255,255,255,.1);outline:none;-webkit-user-select:text;user-select:text}
@@ -474,6 +479,11 @@
         <button data-t="chime">Chime</button><button data-t="glass">Glass</button><button data-t="soft">Soft</button>
       </div>
     </div></div>
+    <div class="prem" id="lockArt" style="display:none">
+      <div class="row"><span>Lock Screen lava</span><b id="laState">Off</b></div>
+      <div class="hint" style="margin:0 0 8px;font-size:11.5px;opacity:.6">Your lamp fills the Lock Screen while Lull plays. Lull films a 10-second loop of the look you have on now.</div>
+      <div class="premb"><button id="laGo">Turn on</button><button id="laRefresh">Film my current look</button></div>
+    </div>
     <div class="prem" id="prem">
       <div class="row"><span>Lull Premium</span><b id="premState">Free</b></div>
       <div class="premb"><button id="premGo">Unlock Premium</button><button id="premRestore">Restore purchases</button><button id="premCode">Have a code?</button><button id="premReset">Reset test</button></div>
@@ -583,6 +593,7 @@
   <div class="h">Drag to stir · Tap a blob to split it<br>Headphones recommended</div>
 </div>
 
+<div id="laPill">Filming your Lock Screen loop · <b id="laSec">12</b>s · keep Lull open</div>
 <div id="pvPill" aria-live="polite"><span>Previewing Premium · <b id="pvSec">10</b>s</span><button id="pvGo">Keep it</button></div>
 <div id="pw" aria-hidden="true" role="dialog" aria-label="Lull Premium"><button class="pwx" id="pwX" aria-label="Close"><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12"/></svg></button><div class="pwin">
   <div class="pwk">Lull Premium</div>
@@ -593,7 +604,7 @@
     <li><i>✎</i>Lamp design lab: finishes, caps, bases</li>
     <li><i>♡</i>Save your own presets and lamps</li>
     <li><i>▣</i>Live lava widgets for your Home Screen</li>
-    <li><i>↻</i>Shuffle for a fresh look anytime</li>
+    <li><i>☾</i>Your lava on the Lock Screen while Lull plays</li>
   </ul>
   <div class="plans">
     <button class="plan on" data-plan="year"><div><b id="pwPlan">Yearly</b><small id="pwPrice">7 days free, then $19.99 / year</small></div><em id="pwSave">BEST VALUE</em></button>
@@ -3352,7 +3363,7 @@ document.addEventListener("dblclick", e => e.preventDefault());
 function heal() {
   appEl.style.display = "none"; void appEl.offsetHeight; appEl.style.display = "";
   resize();
-  $("#ver").textContent = `Lull v76 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
+  $("#ver").textContent = `Lull v77 · ${W}×${Math.round(H)} · view ${innerHeight} · screen ${screen.height}`;
 }
 let wakeLock = null;
 async function keepAwake() { try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} }
@@ -3379,6 +3390,7 @@ const PW = (() => {
   const COPY = {
     welcome: ["Make the lamp <b>truly yours</b>", "Try everything free for 7 days. Cancel anytime."],
     presets: ["Every look, <b>unlocked</b>", "The full preset library, shuffle, and your own saved looks."],
+    lock:    ["Lava on your <b>Lock Screen</b>", "Your own lamp, full screen, whenever Lull plays."],
     looks:   ["Keep this <b>look</b>", "60+ looks, liquid metal, neon halos, glass wax and your own colours."],
     back:    ["You keep coming <b>back</b>", "Make it yours: every look, the lamp design lab and live widgets."],
     widgets: ["Lava on your <b>Home Screen</b>", "Live, moving lava widgets in your lamp's colours, full screen or as a little lamp."],
@@ -3420,7 +3432,7 @@ const PW = (() => {
   }
   function show(kind) {
     if (unlocked() && kind === "welcome") return;
-    why = kind; const [t] = COPY[kind] || COPY.welcome;
+    why = kind; const [t] = COPY[kind] || COPY.welcome; requestAnimationFrame(() => { $("#pw .pwin").scrollTop = 0; });
     $("#pwTitle").innerHTML = t;
     plan = "year"; setBusy(false); label();
     el.classList.add("show"); el.setAttribute("aria-hidden", "false");
@@ -3562,6 +3574,39 @@ const PW = (() => {
     else if (store.get("days", 0) >= 3 && !store.get("pwBackSeen", false)) { store.set("pwBackSeen", true); setTimeout(() => show("back"), 1200); }
   } };
 })();
+/* ---------- Lock Screen lava (Premium, iOS 26+): the native side films a loop and hands it to iOS ---------- */
+(() => {
+  if (!NATIVE) return;
+  const row = $("#lockArt"), go = $("#laGo"), ref = $("#laRefresh"), st = $("#laState");
+  let la = { supported: false, on: false, recording: false, ready: false }, secT = null;
+  function paint() {
+    row.style.display = la.supported ? "" : "none";
+    st.textContent = la.recording ? "Filming…" : la.on ? (la.ready ? "On" : "Getting ready") : "Off";
+    go.textContent = la.on ? "Turn off" : "Turn on";
+    ref.style.display = la.on && !la.recording ? "" : "none";
+    go.disabled = ref.disabled = la.recording;
+  }
+  window.__lullCapture = on => {
+    document.documentElement.classList.toggle("capturing", on);
+    clearInterval(secT);
+    if (on) { let n = 12; $("#laSec").textContent = n; secT = setInterval(() => { n = Math.max(0, n - 1); $("#laSec").textContent = n; }, 1000); }
+  };
+  window.__lullLockArt = s => {
+    const was = la; la = s; paint();
+    if (was.recording && !s.recording) showToast(s.ready ? "Lock Screen lava is ready · press play" : "Couldn't film the loop · try again");
+  };
+  go.addEventListener("click", () => {
+    if (!PW.unlocked()) return PW.show("lock");
+    if (!la.on) { closeSheet(); showToast("Hold still… filming your Lock Screen loop"); }
+    nat("lockart", { on: !la.on });
+  });
+  ref.addEventListener("click", () => {
+    if (!PW.unlocked()) return PW.show("lock");
+    closeSheet(); nat("lockart", { refresh: true });
+  });
+  paint();
+})();
+
 $("#start").addEventListener("click", () => {
   if (started) return;
   started = true;

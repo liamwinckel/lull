@@ -66,6 +66,10 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
         run("window.__lullStore && window.__lullStore(\(Store.shared.stateJSON()))")
     }
 
+    private func sendLockArt() {
+        run("window.__lullLockArt && window.__lullLockArt(\(LockArt.shared.stateJSON()))")
+    }
+
     private func num(_ v: Any?) -> Double { (v as? NSNumber)?.doubleValue ?? 0 }
 
     private func handle(_ type: String, _ b: [String: Any]) {
@@ -85,6 +89,9 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
             // Premium from the App Store: tell the lamp now, and again whenever it changes
             Store.shared.onChange = { [weak self] in self?.sendStore() }
             sendStore()
+            // Lock Screen lava: keep the lamp's switch in step with recording and on/off
+            LockArt.shared.onChange = { [weak self] in self?.sendLockArt() }
+            sendLockArt()
             // sound switched natively (island button, sleep timer): keep the lamp's sound switch in step
             LullAudio.shared.onPlayingChanged = { [weak self] on in self?.run("window.__lullSetSound && window.__lullSetSound(\(on))") }
 
@@ -109,6 +116,17 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
 
         case "phase":
             LullAudio.shared.breathPhase(Int(num(b["ph"])))
+
+        case "lockart":
+            // Premium only (the lamp shows the paywall first; this is the backstop for release builds)
+            #if DEBUG
+            let allowed = true
+            #else
+            let allowed = Store.shared.premium
+            #endif
+            guard allowed else { sendLockArt(); break }
+            if b["refresh"] as? Bool == true, let w = webView { Task { await LockArt.shared.record(from: w) } }
+            else { LockArt.shared.setEnabled(b["on"] as? Bool ?? false, web: webView) }
 
         case "chime":
             LullAudio.shared.chime()
