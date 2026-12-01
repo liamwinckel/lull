@@ -317,7 +317,10 @@ private final class PumpBox: @unchecked Sendable {
             if t.duration.isValid { t.duration = CMTime(seconds: t.duration.seconds * k, preferredTimescale: 60000) }
         case .at(let at):
             t.presentationTimeStamp = at
+            t.duration = CMTime(value: 1, timescale: 600)
         }
+        // without a decode time the writer packs the samples from 0, losing their place (the still marker landed at 0 s)
+        t.decodeTimeStamp = t.presentationTimeStamp
         var out: CMSampleBuffer?
         CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: s, sampleTimingEntryCount: 1, sampleTimingArray: &t, sampleBufferOut: &out)
         return out ?? s
