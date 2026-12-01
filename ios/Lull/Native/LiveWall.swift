@@ -22,7 +22,9 @@ final class LiveWall {
     var onState: ((String) -> Void)?
 
     private let size = CGSize(width: 1080, height: 1920)
-    private let fps = 30.0
+    private let fps = 60.0               // like the Live Photos iOS accepts as moving wallpapers: 1 s at 60 fps
+    private let clipSeconds = 1.0
+    private let stillAt = 0.5
     private let slow = 1.25               // played back a little slower than filmed, so the motion reads as calm
     private let ci = CIContext(options: [.useSoftwareRenderer: false])
 
@@ -35,21 +37,9 @@ final class LiveWall {
         let auth = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard auth == .authorized || auth == .limited else { onState?("denied"); return }
 
-        // the clip runs as long as the template's camera metadata (an iPhone Live Photo is ~1.5–3 s)
-        var clip = 2.5
-        stillFrame = nil
-        if let t = template {
-            let a = AVURLAsset(url: t)
-            if let d = try? await a.load(.duration), d.seconds > 0.5 { clip = min(3.5, d.seconds) }
-            // where the camera put its still image: the start of the one-sample metadata track
-            if let tracks = try? await a.loadTracks(withMediaType: .metadata) {
-                for tr in tracks {
-                    if let r = try? await tr.load(.timeRange), r.duration.seconds < 0.05, r.start.seconds > 0 {
-                        stillFrame = Int((r.start.seconds * fps).rounded())
-                    }
-                }
-            }
-        }
+        // 1 second, key photo at its middle (the camera's metadata is retimed to fit, below)
+        let clip = clipSeconds
+        stillFrame = Int((stillAt * fps).rounded())
 
         onState?("filming")
         await run(web, "window.__lullCapture && window.__lullCapture(true,'wall')")
@@ -143,6 +133,7 @@ final class LiveWall {
 
     private func compose(video: URL, id: String, to out: URL) async -> Bool {
         try? FileManager.default.removeItem(at: out)
+        retime = [:]
         let vAsset = AVURLAsset(url: video)
         guard let vTrack = try? await vAsset.loadTracks(withMediaType: .video).first,
               let vFormats = try? await vTrack.load(.formatDescriptions),
@@ -181,6 +172,13 @@ final class LiveWall {
                     guard writer.canAdd(i) else { continue }
                     writer.add(i)
                     pairs.append((i, o))
+                    // retime: the camera's per-frame track is squeezed into our clip; the still marker goes to stillAt
+                    let r = (try? await tr.load(.timeRange)) ?? CMTimeRange(start: .zero, duration: CMTime(seconds: 1, preferredTimescale: 600))
+                    if r.duration.seconds < 0.05 {
+                        retime[ObjectIdentifier(i)] = .at(CMTime(seconds: stillAt, preferredTimescale: 600))
+                    } else {
+                        retime[ObjectIdentifier(i)] = .scale(clipSeconds / max(r.duration.seconds + r.start.seconds, 0.1))
+                    }
                 }
                 readers.append(mReader)
             }
@@ -189,6 +187,14 @@ final class LiveWall {
             // no template: fall back to a plain still-image-time marker (motion may be refused, the photo still works)
             if let st = stillTimeInput(), writer.canAdd(st.input) { writer.add(st.input); pendingStill = st }
         }
+
+        // a silent stereo sound track, as Live Photos have
+        let audioIn = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 64000,
+        ])
+        audioIn.expectsMediaDataInRealTime = false
+        let hasAudio = writer.canAdd(audioIn)
+        if hasAudio { writer.add(audioIn) }
 
         guard writer.startWriting() else { return false }
         for r in readers { r.startReading() }
@@ -202,16 +208,19 @@ final class LiveWall {
             pendingStill = nil
         }
 
+        let silence = hasAudio ? SilenceBox(input: audioIn, seconds: clipSeconds) : nil
         await withTaskGroup(of: Void.self) { group in
             for (inp, outp) in pairs {
-                let box = PumpBox(input: inp, output: outp)
+                let box = PumpBox(input: inp, output: outp, retime: retime[ObjectIdentifier(inp)])
                 group.addTask { await box.pump() }
             }
+            if let silence { group.addTask { await silence.run() } }
         }
         await writer.finishWriting()
         return writer.status == .completed
     }
     private var pendingStill: (input: AVAssetWriterInput, adaptor: AVAssetWriterInputMetadataAdaptor)?
+    private var retime: [ObjectIdentifier: Retime] = [:]
 
     private func stillTimeInput() -> (input: AVAssetWriterInput, adaptor: AVAssetWriterInputMetadataAdaptor)? {
         let spec: [String: Any] = [
@@ -292,10 +301,27 @@ final class LiveWall {
     }
 }
 
-/// Copies one track's samples from a reader output to a writer input, off the main thread.
+enum Retime { case scale(Double), at(CMTime) }
+
+/// Copies one track's samples from a reader output to a writer input, off the main thread (optionally retimed).
 private final class PumpBox: @unchecked Sendable {
-    let input: AVAssetWriterInput, output: AVAssetReaderTrackOutput
-    init(input: AVAssetWriterInput, output: AVAssetReaderTrackOutput) { self.input = input; self.output = output }
+    let input: AVAssetWriterInput, output: AVAssetReaderTrackOutput, retime: Retime?
+    init(input: AVAssetWriterInput, output: AVAssetReaderTrackOutput, retime: Retime?) { self.input = input; self.output = output; self.retime = retime }
+    private func adjust(_ s: CMSampleBuffer) -> CMSampleBuffer {
+        guard let retime else { return s }
+        var t = CMSampleTimingInfo(duration: CMSampleBufferGetDuration(s), presentationTimeStamp: CMSampleBufferGetPresentationTimeStamp(s),
+                                   decodeTimeStamp: .invalid)
+        switch retime {
+        case .scale(let k):
+            t.presentationTimeStamp = CMTime(seconds: t.presentationTimeStamp.seconds * k, preferredTimescale: 60000)
+            if t.duration.isValid { t.duration = CMTime(seconds: t.duration.seconds * k, preferredTimescale: 60000) }
+        case .at(let at):
+            t.presentationTimeStamp = at
+        }
+        var out: CMSampleBuffer?
+        CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: s, sampleTimingEntryCount: 1, sampleTimingArray: &t, sampleBufferOut: &out)
+        return out ?? s
+    }
     func pump() async {
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             let q = DispatchQueue(label: "lull.livewall.pump")
@@ -303,12 +329,54 @@ private final class PumpBox: @unchecked Sendable {
             input.requestMediaDataWhenReady(on: q) {
                 while self.input.isReadyForMoreMediaData, !done {
                     if let s = self.output.copyNextSampleBuffer() {
-                        self.input.append(s)
+                        self.input.append(self.adjust(s))
                     } else {
                         done = true
                         self.input.markAsFinished()
                         c.resume()
                     }
+                }
+            }
+        }
+    }
+}
+
+/// Feeds a writer input `seconds` of silent 44.1 kHz stereo PCM (the writer encodes it to AAC).
+private final class SilenceBox: @unchecked Sendable {
+    let input: AVAssetWriterInput, frames: Int
+    init(input: AVAssetWriterInput, seconds: Double) { self.input = input; self.frames = Int(44100 * seconds) }
+    private func buffer(at start: Int, count: Int) -> CMSampleBuffer? {
+        var asbd = AudioStreamBasicDescription(mSampleRate: 44100, mFormatID: kAudioFormatLinearPCM,
+                                               mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+                                               mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: 2,
+                                               mBitsPerChannel: 16, mReserved: 0)
+        var fmt: CMAudioFormatDescription?
+        CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil,
+                                       extensions: nil, formatDescriptionOut: &fmt)
+        let bytes = count * 4
+        var block: CMBlockBuffer?
+        CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: bytes, blockAllocator: nil, customBlockSource: nil,
+                                           offsetToData: 0, dataLength: bytes, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block)
+        guard let fmt, let block else { return nil }
+        CMBlockBufferFillDataBytes(with: 0, blockBuffer: block, offsetIntoDestination: 0, dataLength: bytes)
+        var sb: CMSampleBuffer?
+        CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: block, formatDescription: fmt, sampleCount: count,
+                                                             presentationTimeStamp: CMTime(value: CMTimeValue(start), timescale: 44100),
+                                                             packetDescriptions: nil, sampleBufferOut: &sb)
+        return sb
+    }
+    func run() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let q = DispatchQueue(label: "lull.livewall.silence")
+            var pos = 0, done = false
+            input.requestMediaDataWhenReady(on: q) {
+                while self.input.isReadyForMoreMediaData, !done {
+                    if pos >= self.frames {
+                        done = true; self.input.markAsFinished(); c.resume(); break
+                    }
+                    let n = min(1024, self.frames - pos)
+                    if let b = self.buffer(at: pos, count: n) { self.input.append(b) }
+                    pos += n
                 }
             }
         }
