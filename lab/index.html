@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#050304">
+<title>Lull Lab</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #050304; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #ui { position: fixed; left: 0; right: 0; top: calc(env(safe-area-inset-top) + 10px); display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; padding: 0 12px; z-index: 2; transition: opacity .8s; }
+  #ui button, #ui a { appearance: none; border: 0; border-radius: 999px; padding: 8px 13px; font: 600 12px -apple-system, system-ui, sans-serif; color: rgba(255,255,255,.85); background: rgba(255,255,255,.1); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); text-decoration: none; cursor: pointer; }
+  #ui button.on { background: rgba(255,170,90,.9); color: #1d0c04; }
+  #ui.hide { opacity: 0; pointer-events: none; }
+  #hud { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 8px); text-align: center; font: 500 11px ui-monospace, Menlo, monospace; color: rgba(255,255,255,.35); z-index: 2; pointer-events: none; }
+  #err { position: fixed; inset: 0; display: none; place-items: center; color: #fff; font: 15px -apple-system, system-ui; padding: 40px; text-align: center; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+  <button data-k="wax3d" class="on">3D wax</button>
+  <button data-k="glass" class="on">Glass</button>
+  <button data-k="glow" class="on">Glow</button>
+  <button id="look">Look: Classic</button>
+  <button id="scene">Scene: Plaster</button>
+  <button id="table">Table: Walnut</button>
+  <button id="photo">Your photo</button>
+  <input type="file" id="file" accept="image/*" hidden>
+  <a href="../index.html">Current lamp</a>
+</div>
+<div id="hud"></div>
+<div id="err"></div>
+<script src="sim.js"></script>
+<script>
+"use strict";
+const cv = document.getElementById("c");
+const gl = cv.getContext("webgl2", { antialias: false, alpha: false, premultipliedAlpha: false, powerPreference: "high-performance" });
+function fail(msg) { const e = document.getElementById("err"); e.textContent = msg; e.style.display = "grid"; throw new Error(msg); }
+if (!gl) fail("This test needs WebGL 2.");
+if (!gl.getExtension("EXT_color_buffer_float")) fail("This test needs float render targets (EXT_color_buffer_float).");
+
+// ---------- simulation ----------
+const sim = LullSim.createSim();
+const N = sim.N, H = sim.H;
+const SPS = 30;                       // simulation steps per second (the physics were tuned at 120: this is calm, 4x slow motion)
+let cur = sim.pack(new Float32Array(N * 4)), prev = cur.slice(), draw = cur.slice();
+const R_WAX = 0.068;                  // drawn sphere radius per wax particle (world)
+
+// ---------- looks ----------
+const srgb = h => { const n = parseInt(h.slice(1), 16); return [(n >> 16) / 255, (n >> 8 & 255) / 255, (n & 255) / 255].map(c => Math.pow(c, 2.2)); };
+const LOOKS = [
+  { name: "Classic", waxA: "#d2401a", waxB: "#ffb04a", liqTop: "#12040a", liqBot: "#6e1a10", light: "#ffd08a", metal: "#8a8f99" },
+  { name: "Ocean",   waxA: "#e8487a", waxB: "#ffc0d8", liqTop: "#020814", liqBot: "#0b4a70", light: "#bfe6ff", metal: "#b9c0cc" },
+  { name: "Neon",    waxA: "#6a2cff", waxB: "#e2a6ff", liqTop: "#06020f", liqBot: "#1d1250", light: "#d8c6ff", metal: "#3a3d46" },
+  { name: "Lime",    waxA: "#3fbf2a", waxB: "#e8ff8a", liqTop: "#020a06", liqBot: "#0f3b2a", light: "#efffcf", metal: "#c9a45c" },
+];
+let lookI = 0;
+
+// ---------- GL helpers ----------
+function sh(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) fail("Shader error: " + gl.getShaderInfoLog(s));
+  return s;
+}
+function prog(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) fail("Link error: " + gl.getProgramInfoLog(p));
+  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i); u[a.name] = gl.getUniformLocation(p, a.name); }
+  return { p, u };
+}
+function target(w, h, mip) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  const levels = mip ? Math.floor(Math.log2(Math.max(w, h))) + 1 : 1;
+  gl.texStorage2D(gl.TEXTURE_2D, levels, gl.RGBA16F, w, h);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) fail("Float render target not supported.");
+  return { t, f, w, h };
+}
+
+const HDR = "#version 300 es\nprecision highp float;\n";
+const VS_QUAD = HDR + `layout(location=0) in vec2 a; out vec2 v; void main(){ v=a*0.5+0.5; gl_Position=vec4(a,0.,1.); }`;
+const VS_PART = HDR + `
+layout(location=0) in vec2 aC; layout(location=1) in vec4 aP;
+uniform vec4 uView; uniform float uR;
+out vec2 vC; out float vZ; out float vT;
+void main(){ vC=aC; vZ=aP.z; vT=aP.w; vec2 w=aP.xy+aC*uR; gl_Position=vec4((w-uView.xy)*uView.zw,0.,1.); }`;
+const FS_DEPTH = HDR + `in vec2 vC; in float vZ; in float vT; uniform float uR; out vec4 o;
+void main(){ float d2=dot(vC,vC); if(d2>1.) discard; o=vec4(vZ+uR*sqrt(1.-d2),0.,0.,1.); }`;
+const FS_THICK = HDR + `in vec2 vC; in float vZ; in float vT; uniform float uR; out vec4 o;
+void main(){ float d2=dot(vC,vC); if(d2>1.) discard; float t=2.*uR*sqrt(1.-d2); o=vec4(t,t*vT,0.,1.); }`;
+// depth smoothing that keeps separate blobs separate (edge-aware)
+const FS_BILAT = HDR + `in vec2 v; out vec4 o; uniform sampler2D uT; uniform vec2 uD; uniform float uK;
+void main(){ float z0=texture(uT,v).r; if(z0<-50.){ o=vec4(z0,0.,0.,1.); return; }
+  float s=0., w=0.;
+  for(int i=-6;i<=6;i++){ float fi=float(i); float z=texture(uT,v+uD*fi).r; if(z<-50.) continue;
+    float g=exp(-fi*fi/18.)*exp(-(z-z0)*(z-z0)*uK); s+=z*g; w+=g; }
+  o=vec4(s/w,0.,0.,1.); }`;
+const FS_GAUSS = HDR + `in vec2 v; out vec4 o; uniform sampler2D uT; uniform vec2 uD;
+void main(){ vec4 s=texture(uT,v)*0.2270; s+=(texture(uT,v+uD*1.3846)+texture(uT,v-uD*1.3846))*0.3162; s+=(texture(uT,v+uD*3.2308)+texture(uT,v-uD*3.2308))*0.0703; o=s; }`;
+const FS_BRIGHT = HDR + `in vec2 v; out vec4 o; uniform sampler2D uT; uniform vec2 uPx;
+void main(){ vec3 c=(texture(uT,v+uPx*vec2(-1,-1)).rgb+texture(uT,v+uPx*vec2(1,-1)).rgb+texture(uT,v+uPx*vec2(-1,1)).rgb+texture(uT,v+uPx*vec2(1,1)).rgb)*0.25;
+  float l=max(c.r,max(c.g,c.b)); o=vec4(c*max(l-0.55,0.)/max(l,1e-4),1.); }`;
+const FS_DOWN = HDR + `in vec2 v; out vec4 o; uniform sampler2D uT; uniform vec2 uPx;
+void main(){ o=(texture(uT,v+uPx*vec2(-1,-1))+texture(uT,v+uPx*vec2(1,-1))+texture(uT,v+uPx*vec2(-1,1))+texture(uT,v+uPx*vec2(1,1)))*0.25; }`;
+
+// the scene: wall, tabletop, metal base and cap, glass bottle, liquid and wax
+const FS_COMP = HDR + `in vec2 v; out vec4 o;
+uniform sampler2D uDepth, uThick, uThickRaw, uBg;
+uniform vec4 uView; uniform float uH, uTime, uWax3d, uGlass, uGlow, uTable, uPhoto, uPx;
+uniform vec2 uBgScale;
+uniform vec3 uWaxA, uWaxB, uLiqTop, uLiqBot, uLight, uMetal;
+const float BASE_Y=-0.72, CAP_H=0.62, FILL=0.94;
+const float T_BACK=BASE_Y+0.24, T_FRONT=BASE_Y-0.52;
+float bottleR(float y){ return 0.30+0.20*pow(max(0.,1.-y/uH),1.1); }
+vec2 toUV(vec2 p){ return ((p-uView.xy)*uView.zw)*0.5+0.5; }
+float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),u.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),u.x),u.y); }
+float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<4;i++){ s+=a*noise(p); p=p*2.03+17.1; a*=.5; } return s; }
+
+vec3 bg(vec2 sv, float lod){ vec2 uv=(sv-0.5)*uBgScale+0.5; vec3 c=textureLod(uBg,uv,lod).rgb; return uPhoto>0.5 ? pow(c,vec3(2.2)) : c; }
+vec3 lampLight(vec2 p){                                             // how much the lamp lights the room at p
+  float d=length((p-vec2(0.,uH*0.45))*vec2(0.8,0.42));
+  vec3 c=uLiqBot*1.1+mix(uWaxA,uWaxB,.5)*0.45;
+  return uGlow>0.5 ? c*exp(-d*1.2)*0.9+uLight*0.05*exp(-d*0.45) : c*0.25*exp(-d*1.6);
+}
+vec3 wall(vec2 p){ vec3 b=bg(toUV(p),1.6); return b*((uPhoto>0.5?0.30:0.05)+lampLight(p)*0.8); }
+
+vec3 tableTex(vec2 tc){
+  if(uTable<1.5){                                                  // walnut
+    float g=tc.y*1.0+fbm(tc*vec2(0.8,5.))*0.35+fbm(tc*vec2(0.3,1.))*0.4;
+    float rings=sin(g*42.)*0.5+0.5;
+    float fine=noise(vec2(tc.x*6.,tc.y*260.));
+    vec3 c=mix(vec3(0.10,0.045,0.022),vec3(0.26,0.13,0.06),rings*0.55+fine*0.25+fbm(tc*vec2(2.,9.))*0.3);
+    float pl=fract(tc.y*1.7+0.3); c*=1.-0.55*smoothstep(0.975,1.,pl);
+    return c;
+  } else if(uTable<2.5){                                           // marble
+    float n=fbm(tc*2.5);
+    float vein=abs(sin((tc.x*0.8+tc.y*1.4+n*2.6)*5.));
+    float vein2=abs(sin((tc.x*2.1-tc.y*0.7+fbm(tc*6.)*1.8)*9.));
+    vec3 c=vec3(0.66,0.64,0.62)*(0.88+0.14*fbm(tc*14.));
+    c=mix(vec3(0.30,0.29,0.30),c,smoothstep(0.0,0.09,vein));
+    c=mix(vec3(0.48,0.46,0.46),c,smoothstep(0.0,0.05,vein2)*0.6+0.4);
+    return c;
+  }                                                                // slate
+  return vec3(0.055,0.06,0.066)*(0.75+0.5*fbm(tc*vec2(3.,11.)))*(0.9+0.2*noise(tc*90.));
+}
+
+vec3 liquid(vec2 q){
+  float b=exp(-q.y*0.9);
+  vec3 c=mix(uLiqTop,uLiqBot,b);
+  c+=uLight*0.30*exp(-q.y*2.4)*max(0.,1.-abs(q.x)*1.6);
+  c*=0.94+0.12*fbm(q*vec2(6.,2.)+vec2(0.,uTime*0.05));          // faint swirls in the liquid
+  if(uGlow>0.5){ float g=texture(uThickRaw,toUV(q)).r; c+=mix(uWaxA,uWaxB,.5)*g*1.6*(0.35+b); }
+  return c;
+}
+
+vec3 wax(vec2 q, out float a){
+  vec2 uv=toUV(q);
+  vec2 th=texture(uThick,uv).rg; float t=th.r; float temp=t>1e-4? th.g/t : 0.;
+  a=smoothstep(0.05,0.085,t); t=max(t-0.05,0.)*1.6;
+  if(a<=0.) return vec3(0.);
+  vec3 wc=mix(uWaxA,uWaxB,smoothstep(0.25,0.95,temp));
+  float b=exp(-q.y*0.7);
+  if(uWax3d<0.5) return wc*(0.7+0.55*b);
+  vec2 px=1./vec2(textureSize(uDepth,0)); vec2 wpx=2.*px/uView.zw;
+  float z=texture(uDepth,uv).r;
+  float zr=texture(uDepth,uv+vec2(px.x,0.)).r, zl=texture(uDepth,uv-vec2(px.x,0.)).r;
+  float zu=texture(uDepth,uv+vec2(0.,px.y)).r, zd=texture(uDepth,uv-vec2(0.,px.y)).r;
+  float dx=0., dy=0.;
+  if(z>-50.){
+    dx=(zr>-50.&&zl>-50.)?(zr-zl)/(2.*wpx.x):(zr>-50.?(zr-z)/wpx.x:(zl>-50.?(z-zl)/wpx.x:0.));
+    dy=(zu>-50.&&zd>-50.)?(zu-zd)/(2.*wpx.y):(zu>-50.?(zu-z)/wpx.y:(zd>-50.?(z-zd)/wpx.y:0.));
+  }
+  vec3 n=normalize(vec3(-dx,-dy,1.));
+  vec3 Lb=normalize(vec3(0.,-1.,0.45));
+  float wrap=clamp((dot(n,Lb)+0.75)/1.75,0.,1.);
+  vec3 trans=exp(-t*vec3(2.0,5.0,10.0));
+  vec3 body=wc*(0.16+1.45*b*wrap*wrap);
+  vec3 thru=uLight*wc*b*1.7*trans*smoothstep(0.,0.05,t);
+  float cover=1.-exp(-t*20.);
+  vec3 behind=liquid(q+n.xy*0.05);
+  vec3 c=mix(behind*wc*1.6,body,cover)+thru;
+  c+=uWaxB*0.22*smoothstep(0.65,1.,temp)*b;
+  vec3 V=vec3(0.,0.,1.);
+  vec3 Lk=normalize(vec3(-0.5,0.6,0.75)); vec3 Hk=normalize(Lk+V);
+  float nh=max(dot(n,Hk),0.);
+  float sp=pow(nh,80.)*0.85+pow(nh,10.)*0.06;
+  float fr=0.04+0.96*pow(1.-max(n.z,0.),5.);
+  vec3 env=mix(uLiqTop*2.,uLight*0.35,smoothstep(-0.2,0.8,-n.y));
+  c+=sp*vec3(1.,0.95,0.88)+fr*env*0.6;
+  return c;
+}
+
+vec3 metal(float s, vec2 p, float glow){                           // brushed metal reflecting the room
+  float nz=sqrt(max(0.,1.-s*s));
+  vec3 env=bg(vec2(0.5-s*0.38,0.62+p.y*0.04),4.5)*0.7+lampLight(p)*0.45;
+  float brush=noise(vec2(s*5.,p.y*240.))*0.6+noise(vec2(s*40.,p.y*1100.))*0.4;
+  vec3 c=uMetal*(0.025+0.10*nz)+env*uMetal*(0.25+0.45*(1.-nz));
+  c*=0.82+0.36*brush;
+  c+=vec3(1.)*(exp(-pow((s+0.45)/0.10,2.))*0.16+exp(-pow((s-0.7)/0.05,2.))*0.09)*(0.75+0.5*brush);
+  c+=uLight*glow;
+  return c;
+}
+
+// the lamp itself; a = how much of it covers p
+vec3 lamp(vec2 p, out float a){
+  a=0.; vec3 col=vec3(0.);
+  if(p.y>=BASE_Y && p.y<0.){
+    float f=(p.y-BASE_Y)/(-BASE_Y);
+    float w=mix(0.64,bottleR(0.)+0.035,f);
+    float cov=smoothstep(w,w-uPx*1.5,abs(p.x))*smoothstep(BASE_Y,BASE_Y+uPx,p.y);
+    if(cov>0.){
+      float s=clamp(p.x/w,-1.,1.);
+      float g=(uGlow>0.5?1.:0.4)*0.35*exp(p.y*9.)*(1.-s*s);
+      col=metal(s,p,g);
+      if(p.y>-0.06) col*=0.6;
+      col*=0.75+0.25*smoothstep(BASE_Y,BASE_Y+0.05,p.y);          // foot ring
+      a=cov;
+    }
+  }
+  if(p.y>=uH && p.y<uH+CAP_H){
+    float f=(p.y-uH)/CAP_H;
+    float w=mix(bottleR(uH)+0.03,0.12,f);
+    float cov=smoothstep(w,w-uPx*1.5,abs(p.x))*smoothstep(uH+CAP_H,uH+CAP_H-uPx,p.y);
+    if(cov>0.){ float s=clamp(p.x/w,-1.,1.); col=metal(s,p,0.); if(f>0.97) col*=0.5; a=cov; }
+  }
+  if(p.y>=0. && p.y<uH){
+    float R=bottleR(p.y), s=p.x/R;
+    float cov=smoothstep(R,R-uPx*1.5,abs(p.x));
+    if(cov>0.){
+      s=clamp(s,-1.,1.);
+      vec2 q=p;
+      if(uGlass>0.5){ float s2=s*s; q.x=R*s*(0.72+0.24*s2); }
+      vec3 c;
+      float fillY=uH*FILL;
+      if(p.y<fillY){
+        c=liquid(q);
+        float wa; vec3 w=wax(q,wa);
+        c=mix(c,w,wa);
+      } else {                                                      // the air gap under the cap
+        c=uLiqTop*0.5+bg(vec2(0.5+s*0.3,0.8),3.5)*0.06;
+      }
+      c+=uLight*0.5*exp(-abs(p.y-fillY)*160.)*(1.-s*s)*(uGlow>0.5?1.:0.5);   // meniscus
+      if(uGlass>0.5){
+        float e=abs(s), yy=p.y/uH;
+        c*=mix(1.,0.4,smoothstep(0.72,1.,e));
+        float smudge=0.65+0.7*fbm(p*vec2(5.,1.6)+3.);
+        float st1=exp(-pow((s+0.58)/0.07,2.))*0.16*smoothstep(0.,0.12,yy)*smoothstep(1.,0.8,yy);
+        float st2=exp(-pow((s-0.80)/0.022,2.))*0.30*smoothstep(0.04,0.3,yy)*smoothstep(1.,0.7,yy);
+        float fres=0.02+0.30*pow(e,6.);
+        vec3 refl=bg(vec2(0.5+s*0.32,0.45+yy*0.35),4.)*0.7+lampLight(p)*0.15;
+        c+=vec3(1.,0.96,0.92)*(st1+st2)*smudge+refl*fres+mix(uLiqBot,uLight,0.3)*smoothstep(0.93,1.,e)*0.25;
+      }
+      col=c; a=cov;
+    }
+  }
+  return col;
+}
+
+void main(){
+  vec2 p=(v*2.-1.)/uView.zw+uView.xy;
+  vec3 col;
+  if(uTable>0.5 && p.y<T_BACK){
+    if(p.y>T_FRONT){                                                // tabletop, receding away from us
+      float d=(T_BACK-p.y)/(T_BACK-T_FRONT);
+      float zz=1./(0.32+0.68*d);
+      vec2 tc=vec2(p.x/zz*1.1,zz*1.3);
+      vec3 base=tableTex(tc);
+      float k=p.y-BASE_Y;
+      vec3 lit=base*(0.05+lampLight(p)*1.1);
+      lit+=base*uLight*0.9*exp(-abs(p.x)*2.4)*exp(-abs(k)*3.2)*(uGlow>0.5?1.:0.3);   // light pooling round the base
+      float bw=0.66; lit*=1.-0.75*smoothstep(bw+0.1,bw-0.05,abs(p.x))*exp(-abs(k)*12.);   // contact shadow
+      float gloss=uTable<1.5?0.20:(uTable<2.5?0.32:0.14);
+      if(k<0.){                                                     // the lamp reflected in the surface
+        vec2 m=vec2(p.x,BASE_Y-k*1.9);
+        float la; vec3 lc=lamp(m,la);
+        lit+=lc*la*gloss*exp(k*1.8);
+      }
+      lit+=bg(vec2(toUV(p).x,0.75),5.)*gloss*0.08*(1.-d);           // the room, softly
+      col=lit;
+    } else {                                                        // front edge of the table
+      vec3 base=tableTex(vec2(p.x*0.9,p.y*4.))*0.55;
+      col=base*(0.04+lampLight(p)*0.5);
+      col+=uLight*0.10*smoothstep(T_FRONT-0.02,T_FRONT,p.y)*exp(-abs(p.x)*1.3)*(uGlow>0.5?1.:0.3);
+    }
+  } else {
+    col=wall(p);
+    if(uTable<0.5 && p.y<BASE_Y) col*=1.-0.7*exp(-abs(p.x)*2.)*exp((p.y-BASE_Y)*6.);   // shadow without a table
+  }
+  float a; vec3 lc=lamp(p,a);
+  col=mix(col,lc,a);
+  o=vec4(col,1.);
+}`;
+
+// procedural backdrops, drawn once into a texture (then softly blurred and reflected)
+const FS_BG = HDR + `in vec2 v; out vec4 o; uniform float uKind, uAsp;
+float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),u.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),u.x),u.y); }
+float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<6;i++){ s+=a*noise(p); p=p*2.03+17.1; a*=.5; } return s; }
+void main(){
+  vec2 p=vec2((v.x-0.5)*uAsp,v.y);
+  vec3 c;
+  if(uKind<0.5){                                                     // studio
+    c=mix(vec3(0.06,0.055,0.06),vec3(0.02,0.018,0.022),v.y)*(0.88+0.24*fbm(p*30.));
+  } else if(uKind<1.5){                                              // plaster
+    float n=fbm(p*3.5)*0.6+fbm(p*16.)*0.4;
+    float strokes=fbm(vec2(p.x*1.6+p.y*1.2,p.y*7.));
+    c=vec3(0.44,0.39,0.34)*(0.72+0.36*n)*(0.88+0.2*strokes);
+  } else if(uKind<2.5){                                              // brick
+    vec2 b=p*vec2(4.,11.); float row=floor(b.y); b.x+=mod(row,2.)*0.5;
+    vec2 f=fract(b), id=floor(b); float h=hash(id);
+    vec3 bc=mix(vec3(0.34,0.12,0.075),vec3(0.52,0.24,0.14),h)*(0.75+0.4*fbm(p*28.+h*10.));
+    bc*=0.9+0.2*noise(p*220.);
+    float m=smoothstep(0.,0.045,f.x)*smoothstep(1.,0.955,f.x)*smoothstep(0.,0.09,f.y)*smoothstep(1.,0.91,f.y);
+    c=mix(vec3(0.27,0.25,0.23)*(0.75+0.35*noise(p*90.)),bc,m);
+  } else if(uKind<3.5){                                              // night window
+    c=vec3(0.075,0.07,0.08)*(0.85+0.25*fbm(p*6.));
+    vec2 a0=vec2(-0.36,0.46), a1=vec2(0.36,0.97);
+    if(p.x>a0.x&&p.x<a1.x&&p.y>a0.y&&p.y<a1.y){
+      vec2 w=(p-a0)/(a1-a0);
+      vec3 s=mix(vec3(0.015,0.025,0.06),vec3(0.05,0.04,0.11),w.y);
+      vec3 L=vec3(0.);
+      for(int i=0;i<3;i++){
+        float sc=5.+float(i)*4.;
+        vec2 g=w*vec2(sc*1.5,sc)+float(i)*7.3; vec2 id=floor(g), f=fract(g)-0.5;
+        float h=hash(id);
+        if(h>0.5){ vec2 off=vec2(hash(id+3.),hash(id+5.))-0.5; float r=0.22+0.16*hash(id+9.);
+          float d=length(f-off*0.4); vec3 lc=mix(vec3(1.,0.62,0.28),vec3(0.55,0.72,1.),hash(id+1.));
+          L+=lc*smoothstep(r,r*0.75,d)*(0.12+0.3*hash(id+2.))*(1.-0.3*float(i)); }
+      }
+      c=s+L*smoothstep(0.85,0.25,w.y);
+      float fr=min(min(w.x,1.-w.x),min(w.y,1.-w.y)), mu=min(abs(w.x-0.5),abs(w.y-0.56));
+      c=mix(c,vec3(0.045,0.04,0.045),1.-smoothstep(0.012,0.022,min(fr,mu)));
+    }
+  } else if(uKind<4.5){                                              // velvet curtain
+    float x=p.x*9.+fbm(vec2(p.x*2.,p.y*0.7))*2.5;
+    float f=sin(x)*0.5+0.5;
+    c=vec3(0.26,0.035,0.065)*(0.25+0.75*pow(f,1.6))*(0.85+0.3*noise(p*vec2(4.,140.)));
+    c+=vec3(0.12,0.03,0.05)*pow(f,12.)*0.6;
+  } else {                                                           // concrete
+    float n=fbm(p*5.)*0.7+fbm(p*24.)*0.3;
+    c=vec3(0.32,0.32,0.33)*(0.68+0.46*n);
+    c*=1.-0.4*step(0.94,noise(p*150.));
+    c*=1.-0.3*(1.-smoothstep(0.,0.006,abs(fract(p.y*2.1)-0.5)-0.494));
+  }
+  o=vec4(c,1.);
+}`;
+
+const FS_FINAL = HDR + `in vec2 v; out vec4 o; uniform sampler2D uHdr, uB1, uB2; uniform float uGlow; uniform vec2 uRes;
+vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.,1.); }
+void main(){ vec3 c=texture(uHdr,v).rgb;
+  if(uGlow>0.5) c+=texture(uB1,v).rgb*0.55+texture(uB2,v).rgb*0.9;
+  c=aces(c*1.25);
+  vec2 d=v-0.5; c*=1.-0.35*dot(d,d)*2.;
+  c=pow(c,vec3(1./2.2));
+  c+=(fract(sin(dot(v*uRes,vec2(12.9898,78.233)))*43758.5453)-0.5)/255.;
+  o=vec4(c,1.); }`;
+
+const P = {
+  depth: prog(VS_PART, FS_DEPTH), thick: prog(VS_PART, FS_THICK),
+  bilat: prog(VS_QUAD, FS_BILAT), gauss: prog(VS_QUAD, FS_GAUSS),
+  bright: prog(VS_QUAD, FS_BRIGHT), down: prog(VS_QUAD, FS_DOWN),
+  comp: prog(VS_QUAD, FS_COMP), fin: prog(VS_QUAD, FS_FINAL), bg: prog(VS_QUAD, FS_BG),
+};
+
+// geometry
+const quadVA = gl.createVertexArray(); gl.bindVertexArray(quadVA);
+const qb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, qb);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const partVA = gl.createVertexArray(); gl.bindVertexArray(partVA);
+const cb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, cb);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const ib = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ib);
+gl.bufferData(gl.ARRAY_BUFFER, draw.byteLength, gl.DYNAMIC_DRAW);
+gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(1, 1);
+gl.bindVertexArray(null);
+
+// ---------- sizing & view ----------
+let W = 0, Hp = 0, T = {}, view = [0, 0, 1, 1], bgDirty = true;
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
+  if (w < 16 || h < 16 || (w === W && h === Hp)) return;
+  W = w; Hp = h; cv.width = w; cv.height = h;
+  for (const k in T) { gl.deleteTexture(T[k].t); gl.deleteFramebuffer(T[k].f); }
+  const fw = Math.max(2, w >> 1), fh = Math.max(2, h >> 1);
+  T = {
+    depth: target(fw, fh), thick: target(fw, fh), glow: target(fw >> 3, fh >> 3), glowT: target(fw >> 3, fh >> 3), tmp: target(fw, fh), depthS: target(fw, fh), thickS: target(fw, fh),
+    hdr: target(w, h), bg: target(w >> 1, h >> 1, true),
+    b1: target(w >> 2, h >> 2), b1t: target(w >> 2, h >> 2), b2: target(w >> 3, h >> 3), b2t: target(w >> 3, h >> 3),
+  };
+  // fit the whole lamp: base on the table to the tip of the cap
+  const bottom = -1.24, top = H + 0.62, span = top - bottom;
+  let sy = 2 / (span / 0.84), sx = sy * h / w;
+  if (1.5 * sx > 2 * 0.92) { const f = (2 * 0.92) / (1.45 * sx); sx *= f; sy *= f; }
+  view = [0, (top + bottom) / 2 - 0.04, sx, sy];
+  bgDirty = true;
+}
+
+function bindTex(unit, tex, loc) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(loc, unit); }
+function pass(pr, tgt, setup) {
+  gl.useProgram(pr.p);
+  if (tgt) { gl.bindFramebuffer(gl.FRAMEBUFFER, tgt.f); gl.viewport(0, 0, tgt.w, tgt.h); }
+  else { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, Hp); }
+  setup && setup(pr.u);
+  gl.bindVertexArray(quadVA); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+function blur(pr, src, tmp, dst, k, step = 1) {
+  pass(pr, tmp, u => { bindTex(0, src.t, u.uT); gl.uniform2f(u.uD, step / src.w, 0); if (u.uK) gl.uniform1f(u.uK, k); });
+  pass(pr, dst, u => { bindTex(0, tmp.t, u.uT); gl.uniform2f(u.uD, 0, step / src.h); if (u.uK) gl.uniform1f(u.uK, k); });
+}
+
+// ---------- scenes: backdrop library, your own photo, tabletop ----------
+const SCENES = ["Studio", "Plaster", "Brick", "Night window", "Velvet", "Concrete"];
+const TABLES = ["None", "Walnut", "Marble", "Slate"];
+const saved = (() => { try { return JSON.parse(localStorage.getItem("lullLab") || "{}"); } catch (e) { return {}; } })();
+let sceneI = saved.scene ?? 1, tableI = saved.table ?? 1, photo = null;   // photo: {t, w, h}
+lookI = saved.look ?? 0;
+function save() { try { localStorage.setItem("lullLab", JSON.stringify({ scene: sceneI, table: tableI, look: lookI })); } catch (e) {} }
+const sceneBtn = document.getElementById("scene"), tableBtn = document.getElementById("table"), photoBtn = document.getElementById("photo"), fileIn = document.getElementById("file");
+function labels() {
+  sceneBtn.textContent = "Scene: " + (sceneI < 0 ? "Your photo" : SCENES[sceneI]);
+  tableBtn.textContent = "Table: " + TABLES[tableI];
+  document.getElementById("look").textContent = "Look: " + LOOKS[lookI].name;
+}
+sceneBtn.addEventListener("click", e => {
+  e.stopPropagation();
+  const n = SCENES.length + (photo ? 1 : 0);
+  const i = (sceneI < 0 ? SCENES.length : sceneI) + 1;
+  sceneI = i % n === SCENES.length ? -1 : i % n;
+  bgDirty = true; labels(); save(); poke();
+});
+tableBtn.addEventListener("click", e => { e.stopPropagation(); tableI = (tableI + 1) % TABLES.length; labels(); save(); poke(); });
+photoBtn.addEventListener("click", e => { e.stopPropagation(); fileIn.click(); });
+fileIn.addEventListener("change", () => {
+  const f = fileIn.files && fileIn.files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => {
+    const max = 2048, k = Math.min(1, max / Math.max(img.width, img.height));
+    const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    if (photo) gl.deleteTexture(photo.t);
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    photo = { t, w: c.width, h: c.height }; sceneI = -1; labels(); URL.revokeObjectURL(img.src);
+  };
+  img.src = URL.createObjectURL(f); fileIn.value = "";
+});
+labels();
+
+// ---------- toggles ----------
+const opts = { wax3d: 1, glass: 1, glow: 1 };
+document.querySelectorAll("#ui button[data-k]").forEach(b => b.addEventListener("click", e => {
+  e.stopPropagation(); const k = b.dataset.k; opts[k] = opts[k] ? 0 : 1; b.classList.toggle("on", !!opts[k]); poke();
+}));
+const lookBtn = document.getElementById("look");
+lookBtn.addEventListener("click", e => { e.stopPropagation(); lookI = (lookI + 1) % LOOKS.length; labels(); save(); poke(); });
+const ui = document.getElementById("ui"); let uiTimer = 0;
+function poke() { ui.classList.remove("hide"); clearTimeout(uiTimer); uiTimer = setTimeout(() => ui.classList.add("hide"), 5000); }
+poke();
+
+// ---------- touch: stir the wax ----------
+let drag = null;
+function toWorld(ev) {
+  const r = cv.getBoundingClientRect();
+  const nx = ((ev.clientX - r.left) / r.width) * 2 - 1, ny = 1 - ((ev.clientY - r.top) / r.height) * 2;
+  return [nx / view[2] + view[0], ny / view[3] + view[1]];
+}
+cv.addEventListener("pointerdown", e => { drag = toWorld(e); poke(); });
+cv.addEventListener("pointermove", e => {
+  if (!drag) return; const p = toWorld(e);
+  sim.stir(p[0], p[1], (p[0] - drag[0]) * 0.35, (p[1] - drag[1]) * 0.35, 0.22); drag = p;
+});
+addEventListener("pointerup", () => drag = null); addEventListener("pointercancel", () => drag = null);
+
+// ---------- frame ----------
+let last = performance.now(), acc = 0, fps = 60, simMs = 0, hudT = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  resize();
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  fps += (1 / Math.max(dt, 1e-3) - fps) * 0.05;
+  // physics at a fixed rate, drawn smoothly in between
+  acc += dt * SPS; let n = 0;
+  const t0 = performance.now();
+  while (acc >= 1 && n < 3) { const tmp = prev; prev = cur; cur = tmp; sim.step(); sim.pack(cur); acc -= 1; n++; }
+  if (n === 3) acc = 0;
+  if (n) simMs += ((performance.now() - t0) / n - simMs) * 0.1;
+  const a = acc;
+  for (let i = 0; i < N * 4; i++) draw[i] = prev[i] + (cur[i] - prev[i]) * a;
+  gl.bindBuffer(gl.ARRAY_BUFFER, ib); gl.bufferSubData(gl.ARRAY_BUFFER, 0, draw);
+
+  const L = LOOKS[lookI];
+  // 1. wax: front surface depth (max) and thickness/temperature (sum)
+  gl.bindVertexArray(partVA); gl.enable(gl.BLEND);
+  gl.useProgram(P.depth.p); gl.bindFramebuffer(gl.FRAMEBUFFER, T.depth.f); gl.viewport(0, 0, T.depth.w, T.depth.h);
+  gl.clearColor(-100, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE);
+  gl.uniform4fv(P.depth.u.uView, view); gl.uniform1f(P.depth.u.uR, R_WAX);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, N);
+  gl.useProgram(P.thick.p); gl.bindFramebuffer(gl.FRAMEBUFFER, T.thick.f);
+  gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.blendEquation(gl.FUNC_ADD);
+  gl.uniform4fv(P.thick.u.uView, view); gl.uniform1f(P.thick.u.uR, R_WAX);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, N);
+  gl.disable(gl.BLEND);
+  // a soft, wide copy of the wax: its light spilling into the liquid
+  pass(P.down, T.glow, u => { bindTex(0, T.thick.t, u.uT); gl.uniform2f(u.uPx, 2 / T.thick.w, 2 / T.thick.h); });
+  blur(P.gauss, T.glow, T.glowT, T.glow, 0, 1.5); blur(P.gauss, T.glow, T.glowT, T.glow, 0, 1.5);
+  // 2. smooth the spheres into one surface
+  blur(P.bilat, T.depth, T.tmp, T.depthS, 160, 2.6);
+  blur(P.bilat, T.depthS, T.tmp, T.depthS, 200, 1.3);
+  blur(P.gauss, T.thick, T.tmp, T.thickS, 0, 2.0);
+  blur(P.gauss, T.thickS, T.tmp, T.thickS, 0, 2.0);
+  blur(P.gauss, T.thickS, T.tmp, T.thickS, 0, 1.5);
+  // 3. the scene
+  if (bgDirty && sceneI >= 0) {
+    pass(P.bg, T.bg, u => { gl.uniform1f(u.uKind, sceneI); gl.uniform1f(u.uAsp, W / Hp); });
+    gl.bindTexture(gl.TEXTURE_2D, T.bg.t); gl.generateMipmap(gl.TEXTURE_2D); bgDirty = false;
+  }
+  const usePhoto = sceneI < 0 && photo;
+  let bs = [1, 1];
+  if (usePhoto) { const ia = photo.w / photo.h, sa = W / Hp; bs = ia > sa ? [sa / ia, 1] : [1, ia / sa]; }
+  pass(P.comp, T.hdr, u => {
+    bindTex(3, usePhoto ? photo.t : T.bg.t, u.uBg);
+    gl.uniform2fv(u.uBgScale, bs); gl.uniform1f(u.uPhoto, usePhoto ? 1 : 0);
+    gl.uniform1f(u.uTable, tableI); gl.uniform1f(u.uPx, 2 / (view[2] * W));
+    bindTex(0, T.depthS.t, u.uDepth); bindTex(1, T.thickS.t, u.uThick); bindTex(2, T.glow.t, u.uThickRaw);
+    gl.uniform4fv(u.uView, view); gl.uniform1f(u.uH, H); gl.uniform1f(u.uTime, now / 1000);
+    gl.uniform1f(u.uWax3d, opts.wax3d); gl.uniform1f(u.uGlass, opts.glass); gl.uniform1f(u.uGlow, opts.glow);
+    gl.uniform3fv(u.uWaxA, srgb(L.waxA)); gl.uniform3fv(u.uWaxB, srgb(L.waxB));
+    gl.uniform3fv(u.uLiqTop, srgb(L.liqTop)); gl.uniform3fv(u.uLiqBot, srgb(L.liqBot));
+    gl.uniform3fv(u.uLight, srgb(L.light)); gl.uniform3fv(u.uMetal, srgb(L.metal));
+  });
+  // 4. glow
+  if (opts.glow) {
+    pass(P.bright, T.b1, u => { bindTex(0, T.hdr.t, u.uT); gl.uniform2f(u.uPx, 1 / T.hdr.w, 1 / T.hdr.h); });
+    blur(P.gauss, T.b1, T.b1t, T.b1);
+    pass(P.down, T.b2, u => { bindTex(0, T.b1.t, u.uT); gl.uniform2f(u.uPx, 0.5 / T.b1.w, 0.5 / T.b1.h); });
+    blur(P.gauss, T.b2, T.b2t, T.b2); blur(P.gauss, T.b2, T.b2t, T.b2);
+  }
+  pass(P.fin, null, u => {
+    bindTex(0, T.hdr.t, u.uHdr); bindTex(1, T.b1.t, u.uB1); bindTex(2, T.b2.t, u.uB2);
+    gl.uniform1f(u.uGlow, opts.glow); gl.uniform2f(u.uRes, W, Hp);
+  });
+  if ((hudT += dt) > 0.5) { hudT = 0; document.getElementById("hud").textContent = `${fps.toFixed(0)} fps · physics ${simMs.toFixed(1)} ms · ${N} wax particles`; }
+}
+requestAnimationFrame(frame);
+document.addEventListener("visibilitychange", () => { last = performance.now(); });
+</script>
+</body>
+</html>
