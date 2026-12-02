@@ -28,6 +28,7 @@
   <button id="table">Table: Walnut</button>
   <button id="photo">Your photo</button>
   <input type="file" id="file" accept="image/*" hidden>
+  <button id="arBtn" style="display:none">View in your room</button>
   <a href="../index.html">Current lamp</a>
 </div>
 <div id="hud"></div>
@@ -475,6 +476,16 @@ lookBtn.addEventListener("click", e => { e.stopPropagation(); lookI = (lookI + 1
 const ui = document.getElementById("ui"); let uiTimer = 0;
 function poke() { ui.classList.remove("hide"); clearTimeout(uiTimer); uiTimer = setTimeout(() => ui.classList.add("hide"), 5000); }
 poke();
+
+// ---------- AR (inside the iPhone app only) ----------
+const lullApp = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.lull;
+const arBtn = document.getElementById("arBtn");
+if (lullApp) arBtn.style.display = "";
+arBtn.addEventListener("click", e => {
+  e.stopPropagation();
+  const L = LOOKS[lookI], lin = h => srgb(h).map(c => Math.pow(c, 1 / 2.2));
+  lullApp.postMessage({ type: "ar", waxHot: lin(L.waxB), waxCool: lin(L.waxA), liqTop: lin(L.liqTop), liqBot: lin(L.liqBot), metal: lin(L.metal) });
+});
 
 // ---------- touch: stir the wax ----------
 let drag = null;

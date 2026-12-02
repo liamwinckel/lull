@@ -51,6 +51,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
         CADisableMinimumFrameDurationOnPhone: true
+        NSCameraUsageDescription: Lull uses the camera to show a lava lamp in your room.
         NSPhotoLibraryAddUsageDescription: Lull saves your lava to Photos as a Live Photo, so you can set it as your wallpaper.
         NSHealthShareUsageDescription: Lull can read your mindful minutes to show your progress.
         NSHealthUpdateUsageDescription: Lull saves your completed sessions to Apple Health as Mindful Minutes.
@@ -69,6 +70,10 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SWIFT_OBJC_BRIDGING_HEADER: Lull/Native/ARLava/Lull-Bridging-Header.h
+      configs:
+        Debug:
+          GCC_OPTIMIZATION_LEVEL: "3"   # the C lava core stays fast in test builds
     dependencies:
       - target: LullWidgets
   LullWidgets:

@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import WidgetKit
+import ARKit
 
 /// The lamp itself: the same lava engine as the web version (GPU-rendered via WebGL),
 /// running inside the app with native audio, haptics, motion, Health, widgets and Live Activities around it.
@@ -181,6 +182,24 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
             w.addSubview(ov)
             run("window.__lullHold = true")   // the web lamp rests while Metal draws, so they don't share the GPU
             #endif
+
+        case "ar":
+            // "View in your room": the lamp placed on a real table through the camera (ARKit, all on-device)
+            #if DEBUG
+            let canPreview = true      // test builds: show the 3D lamp without the camera where AR isn't available (simulator)
+            #else
+            let canPreview = false
+            #endif
+            if #available(iOS 18.0, *), ARWorldTrackingConfiguration.isSupported || canPreview, let root = webView?.window?.rootViewController {
+                var top = root; while let p = top.presentedViewController { top = p }
+                let vc = ARLampViewController(payload: b, preview: !ARWorldTrackingConfiguration.isSupported)
+                vc.modalPresentationStyle = .fullScreen
+                vc.onClose = { [weak self] in self?.run("window.__lullHold = false") }
+                run("window.__lullHold = true")   // the lamp behind rests while AR uses the GPU
+                top.present(vc, animated: true)
+            } else {
+                run("window.__lullToast && window.__lullToast('View in your room needs an iPhone with AR')")
+            }
 
         case "chime":
             LullAudio.shared.chime()
