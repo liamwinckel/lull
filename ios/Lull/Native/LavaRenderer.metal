@@ -16,6 +16,7 @@ struct LavaU {
     float4 h;      // profT, lamp, n, nb
     float4 i;      // vis (fade), 0, 0, 0
     float4 hot, cool, liqTop, liqBot;
+    float4 v;      // the lamp's glide beside a menu: translate.xy (pixels, y up), scale
 };
 
 static float hashL(float2 p) { return fract(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
@@ -49,7 +50,7 @@ fragment FieldOut lavaField(LavaVOut in [[stage_in]], constant LavaU &U [[buffer
     float2 uRes = U.a.xy; float uShadow = U.b.y, uMode = U.c.x, uLamp = U.h.y; float2 uBulb = U.e.xy, uLdir = U.e.zw;
     int uN = int(U.h.z); float ratio = U.i.y;
     float2 fp = in.pos.xy * ratio;
-    float2 p = float2(fp.x, uRes.y - fp.y);
+    float2 p = (float2(fp.x, uRes.y - fp.y) - U.v.xy) / U.v.z;
     float gw = 0., gh = 0., sh = 0., fs = 0., wf = 0., wh = 0.;
     float2 pd = p - uBulb, pw = uBulb + pd * float2(0.34, 0.6);
     for (int i = 0; i < uN; i++) {
@@ -71,7 +72,7 @@ fragment FieldOut lavaField(LavaVOut in [[stage_in]], constant LavaU &U [[buffer
 
 fragment float4 lavaFragment(LavaVOut in [[stage_in]], constant LavaU &U [[buffer(0)]],
                              constant float4 *B [[buffer(1)]], constant float4 *BB [[buffer(2)]], constant float4 *BX [[buffer(3)]],
-                             texture2d<float> fieldA [[texture(0)]], texture2d<float> fieldB [[texture(1)]]) {
+                             texture2d<float> fieldA [[texture(0)]], texture2d<float> fieldB [[texture(1)]], texture2d<float> scene [[texture(2)]]) {
     constexpr sampler lin(filter::linear, address::clamp_to_edge);
     float2 uRes = U.a.xy; float uTime = U.a.z, uBreath = U.a.w;
     float uLight = U.b.x, uShadow = U.b.y, uStyle = U.b.z, uTrans = U.b.w;
@@ -81,7 +82,7 @@ fragment float4 lavaFragment(LavaVOut in [[stage_in]], constant LavaU &U [[buffe
     float uProfT = U.h.x, uLamp = U.h.y; int uN = int(U.h.z), uNB = int(U.h.w);
     float3 uHot = U.hot.xyz, uCool = U.cool.xyz, uLiqTop = U.liqTop.xyz, uLiqBot = U.liqBot.xyz;
 
-    float2 p = float2(in.pos.x, uRes.y - in.pos.y);
+    float2 sp = float2(in.pos.x, uRes.y - in.pos.y), p = (sp - U.v.xy) / U.v.z;
     float f = 0., h = 0., gw = 0., gh = 0., rw = 0., sh = 0., fs = 0., wf = 0., wh = 0.; float2 grad = float2(0.);
     float4 G1 = float4(0.), S1 = float4(0.), M1 = float4(0.), D1 = float4(0.); float2 Gg = float2(0.), Sg = float2(0.), Mg = float2(0.), Dg = float2(0.);
     float2 pd = p - uBulb;
@@ -161,6 +162,23 @@ fragment float4 lavaFragment(LavaVOut in [[stage_in]], constant LavaU &U [[buffe
         waxS = wx; rpS = p + dir * rho * Rd * 0.6 * T;
     }
     wax = mix(waxS, wax, uStyle); rp = mix(rpS, rp, uStyle);
+    // 3D wax: rounded, lit from the bulb below, light shining through where it's thin, glossy highlights
+    float uWax3 = U.i.z;
+    if (uWax3 > 0.001) {
+        float3 n3 = normalize(float3(dir * rho, sqrt(max(0., 1. - rho * rho)) + 0.02));
+        float3 Lb = normalize(float3(tbn * 0.9, 0.45));
+        float w3 = clamp((dot(n3, Lb) + 0.75) / 1.75, 0., 1.);
+        float t3 = 0.12 + thick * 1.4;
+        float3 tr = exp(-t3 * float3(2., 5., 10.));
+        float3 body = waxc * (0.12 + 1.25 * att * lf * w3 * w3);
+        float3 thru = bulbc * waxc * att * lf * 1.6 * tr;
+        float3 w3c = mix(liq * waxc * 1.4, body, 1. - exp(-t3 * 5.)) + thru + waxc * 0.22 * smoothstep(0.65, 1., heat) * att;
+        float3 Hk = normalize(normalize(float3(-0.5, 0.6, 0.75)) + float3(0., 0., 1.)); float nh = max(dot(n3, Hk), 0.);
+        float fr = 0.04 + 0.96 * pow(max(1. - n3.z, 0.), 5.);
+        float3 env3 = mix(uLiqTop * 2., bulbc * 0.4, smoothstep(-0.2, 0.8, -n3.y));
+        w3c += (pow(nh, 80.) * 0.8 + pow(nh, 10.) * 0.06) * float3(1., 0.95, 0.88) * (0.6 + 0.6 * uLight) + fr * env3 * 0.6;
+        wax = mix(wax, w3c, uWax3); rp = mix(rp, p + n3.xy * Rd * 0.5, uWax3);
+    }
     if (uMetal > 0.001) {
         float2 mw = float2(vnoiseL(q * 0.8 + float2(uTime * 0.05, 0.)) - 0.5, vnoiseL(q * 1.3 - float2(0., uTime * 0.04)) - 0.5);
         float rm = pow(rho, 0.5);
@@ -243,6 +261,9 @@ fragment float4 lavaFragment(LavaVOut in [[stage_in]], constant LavaU &U [[buffe
         float vf = smoothstep(0., 0.1, y) * smoothstep(1., 0.88, y);
         col += float3(exp(-((side + 0.6) / 0.07) * ((side + 0.6) / 0.07)) * 0.11 + exp(-((side - 0.72) / 0.035) * ((side - 0.72) / 0.035)) * 0.05) * vf * lf;
         col += float3(0.08) * smoothstep(0.88, 1., dxn);
+        constexpr sampler scs(filter::linear, address::clamp_to_edge);
+        float uSceneOn = U.v.w, uRefl = U.i.w;
+        if (uRefl > 0.5 && uSceneOn > 0.5) { float3 rs = pow(scene.sample(scs, float2((uGlass.x - side * uGlass.w * 2.2) / uRes.x, 1. - p.y / uRes.y)).rgb, float3(2.2)); col += rs * (0.03 + 0.5 * pow(clamp(dxn, 0., 1.), 4.)) * vf; }
         float3 lampc = mix(uCool, uHot, 0.6);
         float dxo = max(abs(p.x - uGlass.x) - uGlass.w * profL(y, uProf, uProfT), 0.);
         float dyo = max(max(uGlass.y - p.y, p.y - uGlass.z), 0.) * 0.38;
@@ -253,11 +274,17 @@ fragment float4 lavaFragment(LavaVOut in [[stage_in]], constant LavaU &U [[buffe
         float wsh = 1. - exp(-wf * 1.3), wht = clamp(wh / max(wf, 1e-4), 0., 1.);
         float pool = exp(-dist / (uGlass.w * 2.6)) * smoothstep(0., uGlass.w * 0.6, dist + uGlass.w * 0.2) * lf * smoothstep(uGlass.z + uGlass.w * 0.2, uGlass.z - uGlass.w * 0.6, pw.y);
         room += lampc * pool * 0.08 + mix(uCool, uHot, wht) * wsh * pool * (0.2 + 0.18 * T);
+        if (uSceneOn > 0.5) {   // a scene behind the lamp, lit by it
+            float3 scn = pow(scene.sample(scs, float2(p.x / uRes.x, 1. - p.y / uRes.y)).rgb, float3(2.2));
+            float3 li = float3(0.11) + lampc * (exp(-dist / (uGlass.w * 1.7)) * 0.95 + exp(-dist / (uGlass.w * 5.5)) * 0.4) * lf * (1. + 0.15 * uBreath);
+            li += bulbc * 0.55 * lf * exp(-abs(p.x - uGlass.x) / (uGlass.w * 1.6)) * exp(-max(uGlass.y - p.y, 0.) / (uGlass.w * 2.)) * step(p.y, uGlass.y);
+            room = scn * li + mix(uCool, uHot, wht) * wsh * pool * (0.12 + 0.1 * T);
+        }
         col = mix(room, col, inside);
         glowOut = 1. - inside;
     }
     col *= mix(float3(1.), wtint, 0.35);
-    float2 vq = p / uRes - 0.5; col *= clamp(1. - 1.2 * pow(uVig, 1.75) * (0.8 + 0.4 * S) * pow(dot(vq, vq) * 2., 1.15), 0., 1.);
+    float2 vq = sp / uRes - 0.5; col *= clamp(1. - 1.2 * pow(uVig, 1.75) * (0.8 + 0.4 * S) * pow(dot(vq, vq) * 2., 1.15), 0., 1.);
 
     // HDR: what would glow in real life (hot wax, the bulb's bloom, glints) can go past white
     if (uHDR > 0.001 && uHead > 1.01) {
@@ -267,6 +294,11 @@ fragment float4 lavaFragment(LavaVOut in [[stage_in]], constant LavaU &U [[buffe
         float bloom = smoothstep(0.5, 1., dot(bulbLight, float3(0.33))) * (1. - edge) * (1. - glowOut);
         col *= 1. + (hi * 0.9 + bloom * 0.35) * (min(uHead, 3.) - 1.) * 0.5 * uHDR;
     }
-    col += (hashL(p + fract(uTime)) - 0.5) * (2. / 255.);
+    col += (hashL(sp + fract(uTime)) - 0.5) * (2. / 255.);
     return float4(col * U.i.x, 1.);
+}
+
+// dissolves: the kept picture, laid over the new one and melting away
+fragment float4 freezeFragment(LavaVOut in [[stage_in]], texture2d<float> t [[texture(0)]], constant float &a [[buffer(0)]]) {
+    return float4(t.read(uint2(in.pos.xy)).rgb, a);
 }

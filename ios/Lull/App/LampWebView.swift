@@ -124,6 +124,12 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
         case "mf":
             LavaRenderer.shared.frame(b)
 
+        case "scene":
+            LavaRenderer.shared.setScene(b)
+
+        case "dissolve":
+            LavaRenderer.shared.dissolve()
+
         case "metalOn":
             LavaRenderer.shared.setOn(b["on"] as? Bool ?? false)
 

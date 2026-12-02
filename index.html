@@ -26,11 +26,14 @@
   body.lampview #roomGlow{opacity:1}
   /* side by side: the lava itself, blown up, blurred and dimmed, fills the room behind the lamp */
   #bgLava{pointer-events:none;opacity:0;transform:scale(1.12);filter:blur(9px) brightness(.5) saturate(1.25);transition:opacity .9s ease}
-  body.sidebyside #bgLava{opacity:1}
-  canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;transform-origin:0 0;
-    transition:opacity .35s ease,transform .6s cubic-bezier(.16,1,.3,1),border-radius .6s ease}
-  #lamp{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;transform-origin:0 0;transition:opacity .35s ease,transform .6s cubic-bezier(.16,1,.3,1)}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;transform-origin:0 0;transition:opacity .35s ease}
+  #lamp{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;transform-origin:0 0;transition:opacity .45s ease;will-change:transform}
   .fade{opacity:0}
+  /* dissolves: the old picture and lamp melt into the new ones (never a fade to black) */
+  #snap{pointer-events:none;opacity:0}
+  #lampRefl{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;transform-origin:0 0}
+  #lampOld{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;transform-origin:0 0;opacity:0}
+  body.metal #snap{display:none}
   /* app: the lava is drawn natively underneath the page (Metal); the page goes see-through over it */
   body.metal #c{opacity:0 !important;transition:opacity .35s ease}
   body.metal #app{background:transparent}
@@ -449,6 +452,74 @@
   body.metal #controls{background:rgba(16,12,14,.82)}
   body.metal #vpanel{background:rgba(14,11,13,.88)}
   body.metal #sessPill,body.metal #laPill,body.metal #pvPill{background:rgba(16,10,16,.85)}
+
+  /* ---------- liquid glass ---------- */
+  :root{--glass:rgba(22,17,22,.38);--glassM:rgba(18,14,18,.72);--edge:rgba(255,255,255,.16)}
+  #controls,#sheet,.topbtn{background:linear-gradient(165deg,rgba(255,255,255,.16),rgba(255,255,255,.03) 34%,rgba(255,255,255,.02) 66%,rgba(255,255,255,.07)),var(--glass);
+    backdrop-filter:blur(26px) saturate(1.9) brightness(1.04);-webkit-backdrop-filter:blur(26px) saturate(1.9) brightness(1.04);
+    border:1px solid var(--edge);box-shadow:inset 0 1px 0 rgba(255,255,255,.32),inset 0 -1px 1px rgba(255,255,255,.07),inset 1px 0 0 rgba(255,255,255,.08),0 14px 44px rgba(0,0,0,.38)}
+  body.metal #controls,body.metal #sheet:not(.peek),body.metal .topbtn{background:linear-gradient(165deg,rgba(255,255,255,.14),rgba(255,255,255,.02) 34%,rgba(255,255,255,.05)),radial-gradient(130% 70% at 50% 115%,color-mix(in srgb,var(--hot) 16%,transparent),transparent 70%),var(--glassM) !important}
+  #controls{padding:6px;gap:2px;border-radius:34px;transition:opacity .7s ease,transform .7s cubic-bezier(.2,1,.25,1),filter .7s ease}
+  #controls.hidden,#topbar.hidden{filter:blur(8px)}
+  #controls.hidden{transform:translateX(-50%) translateY(10px) scale(.96)}
+  .ctl{position:relative;z-index:1;width:52px;transition:transform .35s cubic-bezier(.3,1.5,.5,1)}
+  .ctl.on{background:transparent!important;box-shadow:none!important}
+  .ctl:active{transform:scale(.9)}
+  #tabBlob{position:absolute;z-index:0;top:6px;bottom:6px;left:0;width:var(--bw,52px);transform:translateX(var(--bx,0px));border-radius:26px;opacity:0;pointer-events:none;
+    background:radial-gradient(120% 90% at 50% 0%,rgba(255,255,255,.34),rgba(255,255,255,.08) 60%),color-mix(in srgb,var(--hot) 30%,transparent);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 0 18px color-mix(in srgb,var(--hot) 40%,transparent);
+    transition:transform .5s cubic-bezier(.25,1.35,.4,1),width .5s cubic-bezier(.25,1.35,.4,1),opacity .3s ease}
+  #tabBlob.on{opacity:1}
+  #tabBlob.go{animation:blobGo .5s cubic-bezier(.3,.9,.3,1)}
+  @keyframes blobGo{0%{border-radius:26px}35%{border-radius:40% 60% 55% 45%/50% 50% 50% 50%;filter:blur(1px)}100%{border-radius:26px}}
+  #topbar{position:absolute;left:0;right:0;top:calc(env(safe-area-inset-top) + 8px);display:flex;justify-content:space-between;padding:0 14px;pointer-events:none;z-index:273;transition:opacity .7s ease,filter .7s ease}
+  #topbar.hidden{opacity:0}
+  #topbar.hidden .topbtn{pointer-events:none}
+  .topbtn{pointer-events:auto;width:46px;height:46px;border-radius:23px;display:grid;place-items:center;padding:0;color:#fff;transition:transform .35s cubic-bezier(.3,1.5,.5,1),background .3s}
+  .topbtn:active{transform:scale(.88)}
+  .topbtn span{display:none}
+  .topbtn svg{width:21px;height:21px;stroke:#fff;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .topbtn.on{box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 0 20px color-mix(in srgb,var(--hot) 45%,transparent)}
+  .topbtn.on svg{transform:rotate(60deg);transition:transform .6s cubic-bezier(.2,1,.3,1)}
+  .topbtn svg{transition:transform .6s cubic-bezier(.2,1,.3,1)}
+  /* the panel: grows out of the button like a drop of glass, its contents come into focus */
+  #sheet{transition:transform .56s cubic-bezier(.2,1.08,.3,1),opacity .3s ease,border-radius .45s cubic-bezier(.2,.8,.2,1),clip-path .45s cubic-bezier(.2,.8,.2,1)}
+  #sheet .card{transition:filter .45s ease,opacity .35s ease}
+  #sheet:not(.open) .card,#sheet.morph .card{filter:blur(10px);opacity:.25}
+  #sheet.fromtop{top:var(--st,70px);bottom:auto;transform-origin:var(--ox,30px) 0}
+  #sheet.fromtop:not(.open){transform:translateY(-18px) scale(.16,.08)}
+  @keyframes rise{from{opacity:0;transform:translateY(12px) scale(.98);filter:blur(5px)}to{opacity:1;transform:none;filter:none}}
+  /* Design: Lamp, Room, Share */
+  .dtabs{grid-template-columns:repeat(3,1fr);margin-bottom:4px}
+  html:not(.native) .dtabs{grid-template-columns:1fr 1fr}
+  .dpane{display:none}
+  .dpane.on{display:block;animation:paneIn .42s cubic-bezier(.16,1,.3,1)}
+  @keyframes paneIn{from{opacity:0;transform:translateY(8px);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}
+  #sheet.peek .card > .dpanes,#sheet.peek .dpanes > .dpane.on{opacity:1 !important}
+  #sheet.peek .dpane > *:not(.active){opacity:0 !important;transition:opacity .25s ease}
+  .scenes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .scene{display:flex;flex-direction:column;align-items:center;gap:4px;padding:5px 5px 6px;border-radius:14px;border:1.5px solid transparent;background:rgba(255,255,255,.05);color:#fff;font-size:10.5px;min-width:0}
+  .scene img,.scene .glowthumb{display:block;width:100%;aspect-ratio:3/5;border-radius:9px;object-fit:cover}
+  .scene .glowthumb{background:radial-gradient(70% 55% at 50% 60%,color-mix(in srgb,var(--hot) 45%,#000),#050304 80%)}
+  .scene span{opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .scene.on{border-color:#fff;background:rgba(255,255,255,.12)}
+  .bigbtn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;margin-top:10px;padding:12px 14px;border:1px solid rgba(255,255,255,.12);border-radius:16px;color:#fff;text-align:left;
+    background:linear-gradient(160deg,rgba(255,255,255,.12),rgba(255,255,255,.03)),color-mix(in srgb,var(--hot) 12%,transparent)}
+  .bigbtn b{font-size:14.5px;font-weight:600}.bigbtn small{font-size:11.5px;opacity:.6}
+  .bigbtn:active{transform:scale(.98)}
+  .dpane[data-d=share] .prem{margin-top:12px}
+  /* Settings */
+  .upsell{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;width:100%;margin:2px 0 6px;padding:13px 14px;border:none;border-radius:18px;color:#160a06;text-align:left;
+    background:linear-gradient(100deg,var(--hot),var(--cool));box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 8px 26px color-mix(in srgb,var(--hot) 35%,transparent)}
+  .upsell b{font-size:15px;font-weight:700;flex:1 0 70%}.upsell small{font-size:11.5px;opacity:.75;flex:1 0 80%;order:3}.upsell i{font-style:normal;font-size:20px;order:2}
+  .upsell[hidden]{display:none}
+  .help p{margin:0 0 8px;font-size:12.5px;line-height:1.45;opacity:.8}
+  .help b{font-weight:600;opacity:1}
+  .links{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 4px}
+  .links a{flex:1 1 auto;text-align:center;padding:9px 10px;border-radius:12px;background:rgba(255,255,255,.07);color:#fff;text-decoration:none;font-size:12.5px}
+  html:not(.native) .links a.nativeonly{display:none}
+  html.native .links a.nativeonly{display:block}
+  .card[data-card=settings] #ver{margin-top:12px !important}
 </style>
 </head>
 <body>
@@ -456,6 +527,9 @@
 <div id="roomGlow" aria-hidden="true"></div>
 <canvas id="bgLava" width="60" height="120" aria-hidden="true"></canvas>
 <canvas id="c"></canvas>
+<canvas id="snap" aria-hidden="true"></canvas>
+<svg id="lampOld" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
+<svg id="lampRefl" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="display:none"></svg>
 <svg id="lamp" xmlns="http://www.w3.org/2000/svg"></svg>
 <div id="cue"></div>
 <div id="prompt" aria-live="polite"></div>
@@ -463,13 +537,17 @@
 <div id="toast"></div>
 
 <div id="controls" class="hidden" role="toolbar" aria-label="Lull controls">
+  <i id="tabBlob" aria-hidden="true"></i>
   <button class="ctl" data-card="look"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5c3.2 3.8 6 7 6 10.2a6 6 0 0 1-12 0c0-3.2 2.8-6.4 6-10.2z"/></svg><span>Colour</span></button>
   <button class="ctl" data-card="light"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="11" r="4"/><path d="M12 3v1.5M5.2 6l1.1 1.1M18.8 6l-1.1 1.1M3.5 13h1.5M19 13h1.5M8 19.5h8"/></svg><span>Light</span></button>
   <button class="ctl" data-card="lava"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="14.5" r="5"/><circle cx="16.5" cy="7" r="3"/></svg><span>Lava</span></button>
   <button class="ctl" data-card="lamp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 19.5l3.8-.9L19 7.9a1.9 1.9 0 0 0-2.7-2.7L5.6 15.9z"/><path d="M14.5 7l2.5 2.5"/></svg><span>Design</span></button>
   <button class="ctl" data-card="calm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12c2.2-4.5 4.4-4.5 6.6 0s4.4 4.5 6.6 0 3.3-3 4.8-1.5"/></svg><span>Calm</span></button>
   <button class="ctl" data-card="presets"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3.5h11v17l-5.5-4-5.5 4z"/></svg><span>Presets</span></button>
-  <button class="ctl vbtn" id="viewBtn" aria-label="Switch view"><svg viewBox="0 0 24 24" aria-hidden="true"></svg><span></span></button>
+</div>
+<div id="topbar" class="hidden">
+  <button class="topbtn" id="setBtn" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
+  <button class="topbtn" id="viewBtn" aria-label="Switch view"><svg viewBox="0 0 24 24" aria-hidden="true"></svg><span></span></button>
 </div>
 
 <div id="sheet" aria-hidden="true">
@@ -500,12 +578,11 @@
     <div class="row"><span>Bulb warmth</span><input type="range" id="warm" min="0" max="1" step="0.01"></div>
     <div class="row"><span>Halo</span><input type="range" id="glow" min="0" max="1" step="0.01"></div>
     <div class="row"><span>Vignette</span><input type="range" id="vig" min="0" max="1" step="0.01"></div>
-    <div class="row metalRow" style="display:none;margin-top:6px"><span>HDR glow</span><button class="switch" id="swHdr" aria-label="Let the glow go brighter than white on HDR screens"></button></div>
-    <div class="row metalRow" style="display:none"><span>Sharp 120 Hz lamp</span><button class="switch" id="swMetal" aria-label="Draw the lamp natively at full resolution"></button></div>
   </section>
 
   <section class="card" data-card="lava">
     <div class="chead"><span>Lava</span><span>drag to stir · tap a blob to split</span></div>
+    <div class="row"><span>3D wax</span><button class="switch" id="sw3d" aria-label="3D wax: light shining through it, glossy highlights"></button></div>
     <div class="row"><span>Amount</span><input type="range" id="amt" min="0" max="1" step="0.01"></div>
     <div class="row"><span>Merging</span><input type="range" id="absorb" min="0" max="1" step="0.01"></div>
     <div class="row"><span>Stirring</span><input type="range" id="stirk" min="0" max="1" step="0.01"></div>
@@ -513,49 +590,51 @@
     <div class="row"><span>Particles</span><input type="range" id="part" min="0" max="1" step="0.01"></div>
     <div class="row"><span>Flow speed</span><input type="range" id="speed" min="0" max="1" step="0.01"></div>
     <div class="row"><span>Wobble</span><input type="range" id="wobble" min="0" max="1" step="0.01"></div>
-    <div class="row" style="margin-top:6px"><span>Shake &amp; tilt</span><button class="switch" id="swMotion" aria-label="Shake to stir and tilt to drift"></button></div>
-    <div class="row" id="motionRow"><span>Motion sensitivity</span><input type="range" id="motionSens" min="0" max="1" step="0.01"></div>
-    <button class="fxtoggle" id="fxToggle" aria-expanded="false"><span>Touch sounds</span><small>pops, stirs and blubs</small><i aria-hidden="true">›</i></button>
-    <div class="fx" id="fxBox"><div class="fxin">
-      <div class="row"><span>Pops</span><input type="range" id="popVol" min="0" max="1" step="0.01"></div>
-      <div class="row"><span>Stir tones</span><input type="range" id="toneVol" min="0" max="1" step="0.01"></div>
-      <div class="row"><span>Lava blubs</span><input type="range" id="lavaVol" min="0" max="1" step="0.01"></div>
-      <div class="seg" id="toneSeg" style="grid-template-columns:repeat(3,1fr);margin-top:4px">
-        <button data-t="chime">Chime</button><button data-t="glass">Glass</button><button data-t="soft">Soft</button>
-      </div>
-    </div></div>
-    <div class="prem" id="lockArt" style="display:none">
-      <div class="row"><span>Lock Screen lava</span><b id="laState">Wallpaper</b></div>
-      <div class="hint" style="margin:0 0 8px;font-size:11.5px;opacity:.6">Saves your look to Photos as a Live Photo, in the motion you choose. Set it as your wallpaper and it plays each time you wake your phone.</div>
-      <div class="premb"><button id="laWall">Live wallpaper</button><button id="laGo">Show while playing</button><button id="laRefresh">Film my current look</button><button id="mtlGo" style="display:none">Metal preview (dev)</button><button id="labGo" style="display:none">Lull Lab (dev)</button><button id="arGo" style="display:none">View in your room (dev)</button></div>
-    </div>
-    <div class="prem" id="prem">
-      <div class="row"><span>Lull Premium</span><b id="premState">Free</b></div>
-      <div class="premb"><button id="premGo">Unlock Premium</button><button id="premRestore">Restore purchases</button><button id="premCode">Have a code?</button><button id="premReset">Reset test</button></div>
-    </div>
-    <div class="hint" id="ver" style="margin:10px 0 0;font-size:10px;opacity:.3"></div>
   </section>
 
   <section class="card" data-card="lamp">
-    <div class="chead"><span>Design</span><span>shape, finish and saved lamps</span></div>
-    <button class="pwlock" data-pw="design">✦ Premium · tap any lamp to try it for 10 seconds</button>
-    <div class="frames lockable" id="frameList"></div>
-    <div class="chead" style="margin-top:14px"><span>Lamp lab</span><span>tweak anything · hold a saved lamp to delete</span></div>
-    <div class="labh">Finish</div>
-    <div class="mats" id="matOpts"></div>
-    <div class="labh">Accent <small>cap &amp; trim</small></div>
-    <div class="mats" id="accOpts"></div>
-    <div class="labh">Cap</div>
-    <div class="seg four" id="capOpts"></div>
-    <div class="labh">Base</div>
-    <div class="seg four" id="baseOpts"></div>
-    <div class="labh">Proportions</div>
-    <div class="row"><span>Glass width</span><input type="range" id="lampW" min="0" max="1" step="0.01"></div>
-    <div class="row"><span>Glass height</span><input type="range" id="lampGH" min="0" max="1" step="0.01"></div>
-    <div class="row"><span>Cap size</span><input type="range" id="lampCS" min="0" max="1" step="0.01"></div>
-    <div class="row"><span>Curve</span><input type="range" id="lampCV" min="0" max="1" step="0.01"></div>
-    <button class="labreset" id="labReset">Reset tweaks</button>
-    <form class="pform show" id="lampForm"><input id="lampName" maxlength="20" placeholder="Name this lamp" aria-label="Lamp name"><button type="submit">Save lamp</button></form>
+    <div class="chead"><span>Design</span><span>your lamp and the room around it</span></div>
+    <div class="seg dtabs" id="dTabs"><button data-d="lamp">Lamp</button><button data-d="room">Room</button><button data-d="share" class="nativeonly">Share</button></div>
+    <div class="dpanes">
+    <div class="dpane" data-d="lamp">
+      <button class="pwlock" data-pw="design">✦ Premium · tap any lamp to try it for 10 seconds</button>
+      <div class="frames lockable" id="frameList"></div>
+      <div class="chead" style="margin-top:14px"><span>Lamp lab</span><span>tweak anything · hold a saved lamp to delete</span></div>
+      <div class="labh">Finish</div>
+      <div class="mats" id="matOpts"></div>
+      <div class="labh">Accent <small>cap &amp; trim</small></div>
+      <div class="mats" id="accOpts"></div>
+      <div class="labh">Cap</div>
+      <div class="seg four" id="capOpts"></div>
+      <div class="labh">Base</div>
+      <div class="seg four" id="baseOpts"></div>
+      <div class="labh">Proportions</div>
+      <div class="row"><span>Glass width</span><input type="range" id="lampW" min="0" max="1" step="0.01"></div>
+      <div class="row"><span>Glass height</span><input type="range" id="lampGH" min="0" max="1" step="0.01"></div>
+      <div class="row"><span>Cap size</span><input type="range" id="lampCS" min="0" max="1" step="0.01"></div>
+      <div class="row"><span>Curve</span><input type="range" id="lampCV" min="0" max="1" step="0.01"></div>
+      <button class="labreset" id="labReset">Reset tweaks</button>
+      <form class="pform show" id="lampForm"><input id="lampName" maxlength="20" placeholder="Name this lamp" aria-label="Lamp name"><button type="submit">Save lamp</button></form>
+    </div>
+    <div class="dpane" data-d="room">
+      <div class="labh">Scene <small>the wall behind your lamp</small></div>
+      <div class="scenes" id="sceneList"></div>
+      <div class="labh">Table</div>
+      <div class="seg four" id="tableSeg"><button data-t="0">None</button><button data-t="1">Walnut</button><button data-t="2">Marble</button><button data-t="3">Slate</button></div>
+      <button class="bigbtn" id="photoBtn"><b>Your own photo</b><small>put any picture behind the lamp</small></button>
+      <input type="file" id="photoIn" accept="image/*" hidden>
+      <div class="row" style="margin-top:8px"><span>Glass reflections</span><button class="switch" id="swRefl" aria-label="The room reflected in the glass"></button></div>
+      <div class="hint" style="margin:8px 0 0;font-size:11px;opacity:.5">Scenes and tables show in lamp view.</div>
+    </div>
+    <div class="dpane" data-d="share">
+        <button class="bigbtn" id="arGo"><b>View in your room</b><small>place the lamp on a real table through the camera</small></button>
+        <div class="prem" id="lockArt" style="display:none">
+          <div class="row"><span>Lock Screen lava</span><b id="laState">Wallpaper</b></div>
+          <div class="hint" style="margin:0 0 8px;font-size:11.5px;opacity:.6">Saves your look to Photos as a Live Photo, in the motion you choose. Set it as your wallpaper and it plays each time you wake your phone.</div>
+          <div class="premb"><button id="laWall">Live wallpaper</button><button id="laGo">Show while playing</button><button id="laRefresh">Film my current look</button><button id="mtlGo" style="display:none">Metal preview (dev)</button><button id="labGo" style="display:none">Lull Lab (dev)</button></div>
+        </div>
+    </div>
+    </div>
   </section>
 
   <section class="card" data-card="calm">
@@ -577,10 +656,7 @@
       </div>
     </div>
     <div class="cpane" data-c="sound">
-      <div class="chead swhead"><span>Sound</span><button class="switch" id="swSound" aria-label="Sound"></button></div>
-      <div class="row nativeonly"><span>Haptics</span><button class="switch" id="swHaptics" aria-label="Haptics"></button></div>
-      <div class="row"><span>Volume</span><input type="range" id="vol" min="0" max="1" step="0.01"></div>
-      <div class="chead" style="margin-top:10px"><span>Soundscape</span></div>
+      <div class="chead"><span>Soundscape</span><span>sound and volume live in Settings</span></div>
       <div class="seg" id="scapeSeg" style="grid-template-columns:repeat(5,1fr)"></div>
       <div class="row"><span>Soundscape</span><input type="range" id="ambVol" min="0" max="1" step="0.01"></div>
       <div class="chead" style="margin-top:10px"><span>Music</span></div>
@@ -602,6 +678,47 @@
       </div>
     </div>
     </div>
+  </section>
+
+  <section class="card" data-card="settings">
+    <div class="chead"><span>Settings</span><span>sound, touch, Premium and help</span></div>
+    <button class="upsell" id="upsell" hidden><b>Lull Premium</b><small>every look, lamp, scene and wallpaper · try 7 days free</small><i aria-hidden="true">›</i></button>
+    <div class="labh">Sound</div>
+    <div class="row"><span>Sound</span><button class="switch" id="swSound" aria-label="Sound"></button></div>
+    <div class="row"><span>Volume</span><input type="range" id="vol" min="0" max="1" step="0.01"></div>
+    <div class="row nativeonly"><span>Haptics</span><button class="switch" id="swHaptics" aria-label="Haptics"></button></div>
+    <button class="fxtoggle" id="fxToggle" aria-expanded="false"><span>Touch sounds</span><small>pops, stirs and blubs</small><i aria-hidden="true">›</i></button>
+    <div class="fx" id="fxBox"><div class="fxin">
+      <div class="row"><span>Pops</span><input type="range" id="popVol" min="0" max="1" step="0.01"></div>
+      <div class="row"><span>Stir tones</span><input type="range" id="toneVol" min="0" max="1" step="0.01"></div>
+      <div class="row"><span>Lava blubs</span><input type="range" id="lavaVol" min="0" max="1" step="0.01"></div>
+      <div class="seg" id="toneSeg" style="grid-template-columns:repeat(3,1fr);margin-top:4px">
+        <button data-t="chime">Chime</button><button data-t="glass">Glass</button><button data-t="soft">Soft</button>
+      </div>
+    </div></div>
+    <div class="labh">Touch &amp; motion</div>
+    <div class="row"><span>Shake &amp; tilt</span><button class="switch" id="swMotion" aria-label="Shake to stir and tilt to drift"></button></div>
+    <div class="row" id="motionRow"><span>Motion sensitivity</span><input type="range" id="motionSens" min="0" max="1" step="0.01"></div>
+    <div class="labh metalRow" style="display:none">Display</div>
+    <div class="row metalRow" style="display:none"><span>HDR glow</span><button class="switch" id="swHdr" aria-label="Let the glow go brighter than white on HDR screens"></button></div>
+    <div class="row metalRow" style="display:none"><span>Sharp 120 Hz lamp</span><button class="switch" id="swMetal" aria-label="Draw the lamp natively at full resolution"></button></div>
+    <div class="labh nativeonly">Lull Premium</div>
+    <div class="prem" id="prem">
+      <div class="row"><span>Lull Premium</span><b id="premState">Free</b></div>
+      <div class="premb"><button id="premGo">Unlock Premium</button><button id="premRestore">Restore purchases</button><button id="premCode">Have a code?</button><button id="premReset">Reset test</button></div>
+    </div>
+    <div class="labh">Help &amp; info</div>
+    <button class="fxtoggle" id="helpToggle" aria-expanded="false"><span>How Lull works</span><small>touch, looks, calm and more</small><i aria-hidden="true">›</i></button>
+    <div class="fx" id="helpBox"><div class="fxin help">
+      <p><b>Stir</b> by dragging through the lava. <b>Tap a blob</b> to split it; it melts back together.</p>
+      <p><b>Every bar</b> is a slider: drag anywhere along it, or tap where you want it.</p>
+      <p><b>Colour, Light and Lava</b> shape the look. <b>Design</b> builds your lamp, the room around it, and wallpapers.</p>
+      <p><b>Presets</b> hold a whole look. Hold one to favourite it; save your own under My presets.</p>
+      <p><b>Calm</b> has guided sessions, breathing with the lava, soundscapes, music and a sleep timer.</p>
+      <p><b>Top right</b> switches between full-screen lava and the lamp.</p>
+    </div></div>
+    <div class="links"><a data-link href="https://app.liamwinckel.com/lull/terms/">Terms of Use</a><a data-link href="https://app.liamwinckel.com/lull/privacy/">Privacy Policy</a><a data-link class="nativeonly" href="itms-apps://apps.apple.com/app/id6841068147?action=write-review">Rate Lull</a></div>
+    <div class="hint" id="ver" style="margin:10px 0 0;font-size:10px;opacity:.3"></div>
   </section>
 
   <section class="card" data-card="presets">
@@ -776,7 +893,7 @@ uniform vec3 uHot, uCool, uLiqTop, uLiqBot; uniform float uMetal, uTime, uBreath
 float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 float vnoise(vec2 x){ vec2 i=floor(x), u=fract(x); u=u*u*(3.-2.*u);
   return mix(mix(hash(i),hash(i+vec2(1.,0.)),u.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),u.x),u.y); }
-uniform vec4 uProf; uniform float uProfT;
+uniform vec4 uProf; uniform float uProfT; uniform vec4 uView; uniform float uWax3, uSceneOn, uRefl; uniform sampler2D uScene;
 float prof(float s){ s=clamp(s,0.,1.);
   if(uProfT>6.5) return uProf.x+(1.-uProf.x)*pow(s,uProf.w);
   if(uProfT>5.5){ float c=uProf.y*0.5, q=(s-c)/c; return s<c ? max(uProf.x,sqrt(max(0.,1.-q*q))) : max(uProf.z,sqrt(max(0.,1.-q*q))); }
@@ -786,7 +903,7 @@ float prof(float s){ s=clamp(s,0.,1.);
   if(uProfT>1.5) return 1.-(1.-uProf.x)*pow(sin(s*3.14159),uProf.w);
   if(uProfT>0.5) return max(uProf.x, sqrt(max(0.,1.-pow(2.*s-1.,2.)))); return s<uProf.y ? uProf.x+(1.-uProf.x)*sin(s/uProf.y*1.5708) : 1.-(1.-uProf.z)*pow((s-uProf.y)/(1.-uProf.y),uProf.w); }
 void main(){
-  vec2 p=gl_FragCoord.xy; float f=0., h=0., gw=0., gh=0., rw=0., sh=0., fs=0., wf=0., wh=0.; vec2 grad=vec2(0.);
+  vec2 sp=gl_FragCoord.xy, p=(sp-uView.xy)/uView.z; float f=0., h=0., gw=0., gh=0., rw=0., sh=0., fs=0., wf=0., wh=0.; vec2 grad=vec2(0.);
   vec4 G1=vec4(0.), S1=vec4(0.), M1=vec4(0.), D1=vec4(0.); vec2 Gg=vec2(0.), Sg=vec2(0.), Mg=vec2(0.), Dg=vec2(0.);
   vec2 pd=p-uBulb;
   vec2 pw=uBulb+pd*vec2(0.34,0.6);            // where this spot on the wall looks back into the lamp, from the bulb
@@ -872,6 +989,22 @@ void main(){
     waxS=wax; rpS=p+dir*rho*Rd*0.6*T;
   }
   wax=mix(waxS,wax,uStyle); rp=mix(rpS,rp,uStyle);
+  // 3D wax: rounded, lit from the bulb below, light shining through where it's thin, glossy highlights
+  if(uWax3>0.001){
+    vec3 n3=normalize(vec3(dir*rho,sqrt(max(0.,1.-rho*rho))+0.02));
+    vec3 Lb=normalize(vec3(tbn*0.9,0.45));
+    float w3=clamp((dot(n3,Lb)+0.75)/1.75,0.,1.);
+    float t3=0.12+thick*1.4;
+    vec3 tr=exp(-t3*vec3(2.,5.,10.));
+    vec3 body=waxc*(0.12+1.25*att*lf*w3*w3);
+    vec3 thru=bulbc*waxc*att*lf*1.6*tr;
+    vec3 w3c=mix(liq*waxc*1.4,body,1.-exp(-t3*5.))+thru+waxc*0.22*smoothstep(0.65,1.,heat)*att;
+    vec3 Hk=normalize(normalize(vec3(-0.5,0.6,0.75))+vec3(0.,0.,1.)); float nh=max(dot(n3,Hk),0.);
+    float fr=0.04+0.96*pow(max(1.-n3.z,0.),5.);
+    vec3 env3=mix(uLiqTop*2.,bulbc*0.4,smoothstep(-0.2,0.8,-n3.y));
+    w3c+=(pow(nh,80.)*0.8+pow(nh,10.)*0.06)*vec3(1.,0.95,0.88)*(0.6+0.6*uLight)+fr*env3*0.6;
+    wax=mix(wax,w3c,uWax3); rp=mix(rp,p+n3.xy*Rd*0.5,uWax3);
+  }
   // metallic: the wax turns to liquid mercury, a mirror that reflects the room, the glowing liquid and the bulb
   if(uMetal>0.001){
     vec2 mw=vec2(vnoise(q*0.8+vec2(uTime*0.05,0.))-0.5, vnoise(q*1.3-vec2(0.,uTime*0.04))-0.5);
@@ -916,6 +1049,7 @@ void main(){
     float vf=smoothstep(0.,0.1,y)*smoothstep(1.,0.88,y);
     col+=vec3(exp(-pow((side+0.6)/0.07,2.))*0.11+exp(-pow((side-0.72)/0.035,2.))*0.05)*vf*lf;
     col+=vec3(0.08)*smoothstep(0.88,1.,dxn);
+    if(uRefl>0.5 && uSceneOn>0.5){ vec3 rs=pow(texture2D(uScene,vec2((uGlass.x-side*uGlass.w*2.2)/uRes.x,p.y/uRes.y)).rgb,vec3(2.2)); col+=rs*(0.03+0.5*pow(clamp(dxn,0.,1.),4.))*vf; }   // the room in the glass
     vec3 lampc=mix(uCool,uHot,0.6);
     float dxo=max(abs(p.x-uGlass.x)-uGlass.w*prof(y),0.);
     float dyo=max(max(uGlass.y-p.y,p.y-uGlass.z),0.)*0.38;
@@ -927,11 +1061,17 @@ void main(){
     float wsh=1.-exp(-wf*1.3), wht=clamp(wh/max(wf,1e-4),0.,1.);
     float pool=exp(-dist/(uGlass.w*2.6))*smoothstep(0.,uGlass.w*0.6,dist+uGlass.w*0.2)*lf*smoothstep(uGlass.z+uGlass.w*0.2,uGlass.z-uGlass.w*0.6,pw.y);
     room+=lampc*pool*0.08+mix(uCool,uHot,wht)*wsh*pool*(0.2+0.18*T);
+    if(uSceneOn>0.5){   // a scene behind the lamp, lit by it: its glow, the pool of light under it, drifting wax shapes
+      vec3 scn=pow(texture2D(uScene,p/uRes).rgb,vec3(2.2));
+      vec3 li=vec3(0.11)+lampc*(exp(-dist/(uGlass.w*1.7))*0.95+exp(-dist/(uGlass.w*5.5))*0.4)*lf*(1.+0.15*uBreath);
+      li+=bulbc*0.55*lf*exp(-abs(p.x-uGlass.x)/(uGlass.w*1.6))*exp(-max(uGlass.y-p.y,0.)/(uGlass.w*2.))*step(p.y,uGlass.y);
+      room=scn*li+mix(uCool,uHot,wht)*wsh*pool*(0.12+0.1*T);
+    }
     col=mix(room,col,inside);
   }
   col*=mix(vec3(1.),wtint,0.35);   // warmth colours the whole scene a little, not just the bulb
-  vec2 vq=p/uRes-0.5; col*=clamp(1.-1.2*pow(uVig,1.75)*(0.8+0.4*S)*pow(dot(vq,vq)*2.,1.15),0.,1.);
-  col+=(hash(p+fract(uTime))-0.5)*(2./255.);
+  vec2 vq=sp/uRes-0.5; col*=clamp(1.-1.2*pow(uVig,1.75)*(0.8+0.4*S)*pow(dot(vq,vq)*2.,1.15),0.,1.);
+  col+=(hash(sp+fract(uTime))-0.5)*(2./255.);
   gl_FragColor=vec4(col,1.);
 }`;
 function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
@@ -942,7 +1082,7 @@ gl.linkProgram(prog); gl.useProgram(prog);
 const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
 gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
 const aLoc = gl.getAttribLocation(prog, "a"); gl.enableVertexAttribArray(aLoc); gl.vertexAttribPointer(aLoc, 2, gl.FLOAT, false, 0, 0);
-const U = {}; ["uRes", "uB", "uN", "uHot", "uCool", "uLiqTop", "uLiqBot", "uTime", "uBreath", "uLamp", "uGlass", "uLight", "uShadow", "uStyle", "uBub", "uNB", "uBulb", "uTrans", "uMode", "uLdir", "uWarm", "uGlow", "uVig", "uMergeK", "uProf", "uProfT", "uMetal"].forEach(n => U[n] = gl.getUniformLocation(prog, n));
+const U = {}; ["uRes", "uB", "uN", "uHot", "uCool", "uLiqTop", "uLiqBot", "uTime", "uBreath", "uLamp", "uGlass", "uLight", "uShadow", "uStyle", "uBub", "uNB", "uBulb", "uTrans", "uMode", "uLdir", "uWarm", "uGlow", "uVig", "uMergeK", "uProf", "uProfT", "uMetal", "uView", "uWax3", "uSceneOn", "uRefl", "uScene"].forEach(n => U[n] = gl.getUniformLocation(prog, n));
 
 /* ---------- view, tank & sizing ---------- */
 const appEl = $("#app");
@@ -1027,7 +1167,9 @@ const prof = s => profWith(curFrame().prof, s);
 function computeTank() {
   if (view === "lamp") {
     const F = curFrame();
-    const L = Math.min(H * 0.8, W * 2.4), top = (H - L) / 2;
+    // standing on a table, the lamp sits a little smaller and higher so the tabletop shows beneath it
+    const onTable = typeof tableOn === "function" && tableOn();
+    const L = Math.min(H * (onTable ? 0.7 : 0.8), W * 2.4), top = onTable ? H * 0.075 : (H - L) / 2;
     const gT = top + F.cap * L, gB = gT + F.glass * L;
     const hwMax = Math.min(W * (F.wk > 1.2 ? 0.38 : 0.27), F.glass * L * 0.21 * F.wk);
     lampGeo = { cx: W / 2, top, L, gT, gB, hwMax, bottom: top + L };
@@ -1308,7 +1450,7 @@ function drawLamp() {
   svg.style.display = lampGeo ? "" : "none";
   if (!lampGeo) { svg.innerHTML = ""; return; }
   svg.innerHTML = frameSVG(curFrame(), lampGeo, { hot: themeById(themeId).hot, live: true });
-  neonKey = "";
+  neonKey = ""; if (typeof sceneDirty !== "undefined") sceneDirty = true;
 }
 let framesKey = "";
 function renderFrames() {
@@ -1344,12 +1486,11 @@ function setFrame(id, mods) {
 }
 function reshapeLamp() {
   if (viewSel !== "lamp") { setView("lamp"); renderFrames(); return; }
-  canvas.classList.add("fade"); svg.classList.add("fade");
-  setTimeout(() => {
+  dissolveTo(() => {
     const ot = { ...tank }, oScale = u * avgR(), oLamp = lampGeo, oFrame = lampFrame;
     computeTank(); remap(ot, oScale, oLamp, oFrame); drawLamp(); lampFrame = frameId;
-    canvas.classList.remove("fade"); svg.classList.remove("fade"); frameView();
-  }, 360);
+    frameView();
+  });
   renderFrames();
 }
 let lampFrame = frameId;   // the frame the current tank was laid out with (for remapping between shapes)
@@ -1918,19 +2059,35 @@ function popBubble(b) { if (b.pop === 0) { b.pop = 0.001; audio.plip(); haptic("
 /* ---------- lamp body (cap + base) ---------- */
 const svg = $("#lamp");
 let lampPreview = false, viewTemp = false;
+// Swapping views or lamps never fades to black: the picture on screen now is kept and melts into the new one
+// (the app's Metal lamp keeps its own copy; the page copies its WebGL canvas on the next frame).
+const snapCv = $("#snap"), snapCx = snapCv.getContext("2d"), lampOld = $("#lampOld");
+let snapThen = null;
+function dissolveTo(fn) {
+  lampOld.setAttribute("viewBox", svg.getAttribute("viewBox") || ""); lampOld.innerHTML = svg.innerHTML;
+  lampOld.style.display = svg.style.display; lampOld.style.transform = svg.style.transform;
+  for (const [e, o] of [[lampOld, "1"], [svg, "0"]]) { e.style.transition = "none"; e.style.opacity = o; }
+  const go = () => {
+    fn();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      lampOld.style.transition = "opacity .5s ease"; lampOld.style.opacity = "0";
+      svg.style.transition = "opacity .55s ease"; svg.style.opacity = "1";
+      snapCv.style.transition = "opacity .55s ease"; snapCv.style.opacity = "0";
+    }));
+  };
+  if (metalOn) { nat("dissolve"); go(); } else snapThen = go;
+}
 function setView(v, temp) {
   if (!temp) lampPreview = false;
   viewTemp = !!temp;
   if (v === viewSel) return;
   viewSel = v; if (!temp) store.set("view", v);
-  canvas.classList.add("fade"); svg.classList.add("fade");
-  setTimeout(() => {
+  dissolveTo(() => {
     const ot = { ...tank }, oScale = u * avgR(), oLamp = lampGeo;
-    view = v;
+    view = viewSel;
     computeTank(); remap(ot, oScale, oLamp, lampFrame); drawLamp(); lampFrame = frameId;
-    canvas.classList.remove("fade"); svg.classList.remove("fade"); frameView();
-    if (view !== viewSel) { const want = viewSel; viewSel = view; setView(want, viewTemp); }   // a later tap won: follow it
-  }, 360);
+    frameView();
+  });
   syncUI();
 }
 
@@ -1959,7 +2116,7 @@ window.__lullMetalReady = () => { METAL_OK = true; document.querySelectorAll(".m
 // the page draws itself (WebGL) when the lamp is moved aside beside a menu, while filming a wallpaper (and while its
 // picker is open, which also has WebGL warmed up for the take), under the paywall, or if turned off
 function metalSync() {
-  const want = METAL_OK && metalPref && !canvas.style.transform && !document.documentElement.classList.contains("capturing")
+  const want = METAL_OK && metalPref && !document.documentElement.classList.contains("capturing")
     && !pwEl.classList.contains("show") && !lwEl.classList.contains("show") && startEl.classList.contains("gone");
   if (want !== metalOn) { metalOn = want; document.body.classList.toggle("metal", want); nat("metalOn", { on: want }); stripT = 0; if (want) mVis = canvas.classList.contains("fade") ? 0 : 1; }
   return metalOn;
@@ -2039,14 +2196,17 @@ function render() {
     bxa[nb * 4] = b.id; bxa[nb * 4 + 1] = b.pop; bxa[nb * 4 + 2] = b.vx * S; bxa[nb * 4 + 3] = -b.vy * S; nb++;
   }
   if (lampGeo) { glassU[0] = lampGeo.cx * S; glassU[1] = (H - lampGeo.gB) * S; glassU[2] = (H - lampGeo.gT) * S; glassU[3] = lampGeo.hwMax * S; }
+  dWax3 += ((wax3 ? 1 : 0) - dWax3) * Math.min(1, rdt * 4); sceneUpdate();
+  const lnow = performance.now(), lvv = lampAt(lnow), vT = [lvv[0] * S, (H * (1 - lvv[2]) - lvv[1]) * S, lvv[2]];   // the glide, in canvas pixels (y up)
   if (metalSync()) {
     // the app draws the lava natively (Metal, full resolution, up to 120 fps, HDR): hand it this frame
     const fn = performance.now(); mVis += ((canvas.classList.contains("fade") ? 0 : 1) - mVis) * Math.min(1, (fn - (mVisT || fn)) / 1000 * 9); mVisT = fn;
     nat("mf", { ts: fn, cw: canvas.width, b: Array.from(arr.subarray(0, n * 4)), id: Array.from(lid.subarray(0, n)), bb: Array.from(barr.subarray(0, nb * 4)), bx: Array.from(bxa.subarray(0, nb * 4)), u: [
       canvas.width, canvas.height, t, breathU, light, shadow, dDepth, trans, dBulb, ex.warm, ex.glow, ex.vig,
       mergeK, ex.metal, hdrPref ? 1 : 0, 1, bulbX, bulbY, -0.368, 0.93, glassU[0], glassU[1], glassU[2], glassU[3],
-      P[0], P[1], P[2], P[3], P[4], lampGeo ? 1 : 0, n, nb, mVis, 0, 0, 0,
-      th0[0], th0[1], th0[2], 0, tc0[0], tc0[1], tc0[2], 0, cur.liqTop[0], cur.liqTop[1], cur.liqTop[2], 0, cur.liqBot[0], cur.liqBot[1], cur.liqBot[2], 0] });
+      P[0], P[1], P[2], P[3], P[4], lampGeo ? 1 : 0, n, nb, mVis, 0, dWax3, reflOn ? 1 : 0,
+      th0[0], th0[1], th0[2], 0, tc0[0], tc0[1], tc0[2], 0, cur.liqTop[0], cur.liqTop[1], cur.liqTop[2], 0, cur.liqBot[0], cur.liqBot[1], cur.liqBot[2], 0,
+      vT[0], vT[1], vT[2], sceneShown ? 1 : 0] });
   }
   // WebGL draws when Metal is off, and a few hidden frames now and then while it's on, so its shaders are already
   // compiled when a wallpaper take switches to it (that first compile froze the app for a moment)
@@ -2062,11 +2222,20 @@ function render() {
     gl.uniform2f(U.uBulb, bulbX, bulbY);
     gl.uniform1f(U.uTrans, trans); gl.uniform1f(U.uMode, dBulb); gl.uniform2f(U.uLdir, -0.368, 0.93);
     gl.uniform1f(U.uLight, light); gl.uniform1f(U.uShadow, shadow); gl.uniform1f(U.uStyle, dDepth);
-    gl.uniform4fv(U.uBub, barr); gl.uniform1i(U.uNB, nb);
+    gl.uniform4fv(U.uBub, barr); gl.uniform1i(U.uNB, nb); gl.uniform4f(U.uView, vT[0], vT[1], vT[2], 0);
+    gl.uniform1f(U.uWax3, dWax3); gl.uniform1f(U.uSceneOn, sceneShown ? 1 : 0); gl.uniform1f(U.uRefl, reflOn ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, sceneTex); gl.uniform1i(U.uScene, 0);
     if (lampGeo) gl.uniform4f(U.uGlass, glassU[0], glassU[1], glassU[2], glassU[3]);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (snapThen) {   // keep this picture for a dissolve, then make the change
+      const w = canvas.width >> 1, h = canvas.height >> 1;
+      if (snapCv.width !== w || snapCv.height !== h) { snapCv.width = w; snapCv.height = h; }
+      try { snapCx.drawImage(canvas, 0, 0, w, h); } catch (e) {}
+      snapCv.style.transition = "none"; snapCv.style.opacity = "1";
+      const f = snapThen; snapThen = null; f();
+    }
   }
-  if (bgOn && lampGeo && (bgT -= 1) <= 0) { bgT = 3; copyBg(); }
+  placeLamp(lnow); reflSync();
   if ((stripT -= 1) <= 0) { stripT = 20; matchStrip(); }
 }
 
@@ -2091,6 +2260,7 @@ function applyRes() {
   S = (NATIVE ? Math.min(window.devicePixelRatio || 1, 3) * 0.85 : Math.min(window.devicePixelRatio || 1, 2) * 0.72) * resQ;
   canvas.width = Math.round(W * S); canvas.height = Math.round(H * S);
   gl.viewport(0, 0, canvas.width, canvas.height);
+  if (typeof sceneDirty !== "undefined") sceneDirty = true;
 }
 function frame(now) {
   if (window.__lullHold) { last = now; requestAnimationFrame(frame); return; }   // the Metal preview is drawing instead
@@ -2371,11 +2541,13 @@ const audio = (() => {
 /* ---------- UI ---------- */
 const controls = $("#controls"), sheet = $("#sheet"), toast = $("#toast");
 let started = false, sheetOpen = false, idleTimer = 0, toastTimer = 0;
+const topbar = $("#topbar");
+function bars(on) { controls.classList.toggle("hidden", !on); topbar.classList.toggle("hidden", !on); }
 function wake() {
   if (!started || sheetOpen) return;
-  controls.classList.remove("hidden");
+  bars(true);
   clearTimeout(idleTimer);
-  idleTimer = setTimeout(() => controls.classList.add("hidden"), 3500);
+  idleTimer = setTimeout(() => bars(false), 3500);
 }
 function showToast(txt, ms = 1600) {
   toast.textContent = txt; toast.style.opacity = 0.85;
@@ -2910,11 +3082,14 @@ function openSheet(name) {
   sheet.querySelectorAll(".card").forEach(c => c.classList.toggle("show", c.dataset.card === name));
   if (name === "lamp") renderFrames();   // cheap: skipped unless something changed
   controls.querySelectorAll(".ctl").forEach(c => c.classList.toggle("on", c.dataset.card === name));
+  $("#setBtn").classList.toggle("on", name === "settings"); moveBlob(name);
+  const wasOpen = sheet.classList.contains("open"), r0 = wasOpen ? sheet.getBoundingClientRect() : null;
   sheet.style.transition = ""; sheet.style.transform = "";
   placeSheet(name); sheet.classList.toggle("fixedhead", name === "presets");
   sheet.scrollTop = 0; sheet.classList.add("open"); startFx();
+  if (r0) morphSheet(r0);
   requestAnimationFrame(frameView);
-  controls.classList.remove("hidden"); clearTimeout(idleTimer);
+  bars(true); clearTimeout(idleTimer);
 }
 // split a long tab into side-by-side pages so the panel stays short and the lava stays visible
 const PAGED = {};   // paging removed: panels scroll vertically as before
@@ -2941,8 +3116,17 @@ function paginate(card) {
   card.querySelectorAll(":scope > *").forEach((el, i) => el.style.setProperty("--i", i));
 }
 function placeSheet(name) {
+  if (name === "settings") {
+    const b = $("#setBtn").getBoundingClientRect(), pw = Math.round(clamp(W * 0.7, 250, 360)), top = b.bottom + 10;
+    const rs = sheet.style; sheet.classList.add("fromtop");
+    rs.setProperty("--pw", pw + "px"); rs.setProperty("--sl", "10px"); rs.setProperty("--st", top + "px");
+    const sh = Math.round(controls.offsetTop - 12 - top);
+    rs.setProperty("--sh", sh + "px"); rs.setProperty("--ox", Math.round(b.left + b.width / 2 - 10) + "px"); rs.height = "";
+    return;
+  }
+  sheet.classList.remove("fromtop");
   const pw = Math.round(clamp(W * 0.58, 210, 330)), tall = name === "lamp" || name === "presets";
-  const dockTop = controls.offsetTop, safeT = Math.max(0, parseFloat(getComputedStyle(toast).top) - 26) + 6;
+  const dockTop = controls.offsetTop, safeT = Math.max(Math.max(0, parseFloat(getComputedStyle(toast).top) - 26) + 6, $("#setBtn").getBoundingClientRect().bottom + 10);
   const btn = controls.querySelector(`.ctl[data-card="${name}"]`), br = btn ? btn.getBoundingClientRect() : null;
   const bx = br ? br.left + br.width / 2 : W / 2;
   const dw = controls.offsetWidth, dl = controls.getBoundingClientRect().left;
@@ -2955,27 +3139,47 @@ function placeSheet(name) {
   rs.height = tall ? sh + "px" : "";   // tall panels keep one steady size; Calm stays steady because its sections share one space
 }
 // keep the whole lamp (or the whole tank in full screen) in view above the open menu
+// Beside Design and Presets the lamp glides aside. The shader draws the move (both the page's WebGL and the app's
+// Metal lamp), so the lamp never swaps renderer or fades mid-glide; the cap and base follow in step.
+const lv = { a: [0, 0, 1], b: [0, 0, 1], t0: -1e9, dur: 620 };
+function bezier(x1, y1, x2, y2) {   // CSS-style cubic-bezier easing
+  const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx, cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+  const X = s => ((ax * s + bx) * s + cx) * s, Y = s => ((ay * s + by) * s + cy) * s, dX = s => (3 * ax * s + 2 * bx) * s + cx;
+  return x => { if (x <= 0) return 0; if (x >= 1) return 1; let s = x;
+    for (let i = 0; i < 6; i++) { const e = X(s) - x, d = dX(s); if (Math.abs(e) < 1e-5 || Math.abs(d) < 1e-6) break; s -= e / d; }
+    return Y(clamp(s, 0, 1)); };
+}
+const glide = bezier(0.16, 1, 0.3, 1);
+function lampAt(now) { const k = glide((now - lv.t0) / lv.dur); return [0, 1, 2].map(i => lv.a[i] + (lv.b[i] - lv.a[i]) * k); }
+function lampTo(tx, ty, sc) {
+  const now = performance.now(), c = lampAt(now);
+  if (Math.abs(c[0] - tx) + Math.abs(c[1] - ty) + Math.abs(c[2] - sc) < 0.01 && lv.b[2] === sc) return;
+  lv.a = c; lv.b = [tx, ty, sc]; lv.t0 = now;
+}
+let svgTf = "";
+function placeLamp(now) {   // each frame: where the cap and base sit (the Metal lamp shows a frame ~2 frames late: match it)
+  const v = lampAt(metalOn ? now - Math.min(60, dtS * 2000 + 4) : now);
+  const tf = v[2] === 1 && !v[0] && !v[1] ? "" : `translate(${v[0].toFixed(2)}px,${v[1].toFixed(2)}px) scale(${v[2].toFixed(5)})`;
+  if (tf !== svgTf) { svgTf = tf; svg.style.transform = tf; }
+  if (!metalOn && lampGeo) {
+    const rg = $("#roomGlow").style;
+    rg.setProperty("--gx", ((v[0] + lampGeo.cx * v[2]) / W * 100).toFixed(1) + "%");
+    rg.setProperty("--gy", ((v[1] + (lampGeo.top + lampGeo.bottom) / 2 * v[2]) / H * 100).toFixed(1) + "%");
+  }
+}
 function frameView() {
-  let tf = "";
   const pw = Math.round(clamp(W * 0.58, 210, 330)); document.documentElement.style.setProperty("--pw", pw + "px");
   // only Design and Presets move the lamp aside; other tabs just float over the normal view
+  let tx = 0, ty = 0, sc = 1;
   if (sheetOpen && !sheet.classList.contains("picking") && lampGeo && (openCard === "lamp" || openCard === "presets")) {
-    const safeT = Math.max(0, parseFloat(getComputedStyle(toast).top) - 26) + 6, bot = controls.offsetTop - 8;
+    const safeT = Math.max(Math.max(0, parseFloat(getComputedStyle(toast).top) - 26) + 6, $("#setBtn").getBoundingClientRect().bottom + 10), bot = controls.offsetTop - 8;
     const colW = W - pw - 18, c0 = lampGeo.top - 6, c1 = lampGeo.bottom + 6, lw = lampGeo.hwMax * 2.9;
-    const sc = Math.min(1, (bot - safeT) / (c1 - c0), (colW - 6) / lw);
-    const tx = 6 + colW / 2 - lampGeo.cx * sc, ty = safeT + ((bot - safeT) - (c1 - c0) * sc) / 2 - c0 * sc;
-    tf = `translate(${tx.toFixed(1)}px,${ty.toFixed(1)}px) scale(${sc.toFixed(4)})`;
+    sc = Math.min(1, (bot - safeT) / (c1 - c0), (colW - 6) / lw);
+    tx = 6 + colW / 2 - lampGeo.cx * sc; ty = safeT + ((bot - safeT) - (c1 - c0) * sc) / 2 - c0 * sc;
   }
-  canvas.style.transform = tf; svg.style.transform = tf; canvas.style.borderRadius = "";
-  bgOn = !!tf; document.body.classList.toggle("sidebyside", bgOn); if (bgOn) bgT = 0;
-  { const rg = $("#roomGlow"); if (tf && lampGeo) { const m = tf.match(/translate\(([-\d.]+)px,([-\d.]+)px\) scale\(([\d.]+)\)/);
-      if (m) { const sc = +m[3]; rg.style.setProperty("--gx", ((+m[1] + lampGeo.cx * sc) / W * 100).toFixed(1) + "%"); rg.style.setProperty("--gy", ((+m[2] + (lampGeo.top + lampGeo.bottom) / 2 * sc) / H * 100).toFixed(1) + "%"); } }
-    else { rg.style.removeProperty("--gx"); rg.style.removeProperty("--gy"); } }
+  lampTo(tx, ty, sc);
+  document.body.classList.toggle("sidebyside", sc !== 1);
   toast.style.right = sheetOpen && !sheet.classList.contains("picking") ? (pw + 20) + "px" : "";
-  // the shifted room fades softly into the dark instead of ending in a hard edge
-  const mk = tf ? "radial-gradient(ellipse closest-side,#000 74%,transparent 100%)" : "";
-  canvas.style.webkitMaskImage = mk; canvas.style.maskImage = mk;
-  canvas.style.webkitMaskComposite = ""; canvas.style.maskComposite = "";
 }
 function closeSheet(fromY) {
   sheetOpen = false;
@@ -2987,7 +3191,7 @@ function closeSheet(fromY) {
     const s0 = sheet; setTimeout(() => { if (!sheetOpen) { s0.style.transition = "none"; s0.style.transform = ""; void s0.offsetHeight; s0.style.transition = ""; } }, 420);
   } else { sheet.style.transition = ""; sheet.style.transform = ""; }
   sheet.classList.remove("open"); openCard = null; clearPeek();
-  controls.querySelectorAll(".ctl").forEach(c => c.classList.remove("on"));
+  controls.querySelectorAll(".ctl").forEach(c => c.classList.remove("on")); $("#setBtn").classList.remove("on"); moveBlob(null);
   frameView(); wake();
 }
 // swipe the menu down to close it (from the handle anytime, or anywhere once it's scrolled to the top)
@@ -3523,6 +3727,7 @@ const PW = (() => {
     $("#premState").textContent = st;
     $("#premGo").hidden = on; $("#premReset").hidden = real() || (!on && state() === "none");
     $("#premCode").hidden = on && real();
+    $("#upsell").hidden = on || !NATIVE;
     document.querySelectorAll('.card[data-card="lamp"],.card[data-card="presets"]').forEach(c => c.classList.toggle("locked", !on));
     document.documentElement.classList.toggle("nopro", !on);
     if (typeof renderChips === "function") { renderChips(); framesKey = ""; renderFrames(); }
@@ -3579,11 +3784,12 @@ const PW = (() => {
     if (unlocked()) { hide(); showToast("Purchases restored"); } else showToast("Nothing to restore yet");
   });
   // Terms and Privacy open in Safari (from the app) or a new tab (on the web)
-  document.querySelectorAll("#pw [data-link]").forEach(a => a.addEventListener("click", e => {
+  document.querySelectorAll("[data-link]").forEach(a => a.addEventListener("click", e => {
     e.preventDefault(); const u = a.getAttribute("href");
     if (NATIVE) nat("open", { url: u }); else window.open(u, "_blank", "noopener");
   }));
   $("#premGo").addEventListener("click", () => show("presets"));
+  $("#upsell").addEventListener("click", e => { e.stopPropagation(); show("welcome"); });
   $("#premRestore").addEventListener("click", () => { if (NATIVE && ns) { nat("restore"); showToast("Checking the App Store…"); } else showToast("Nothing to restore here"); });
   $("#premCode").addEventListener("click", () => { if (real()) { nat("redeem"); return; } show("presets"); $("#pwCode").classList.add("show"); setTimeout(() => $("#pwCodeIn").focus(), 300); });
   $("#premReset").addEventListener("click", () => { store.set("premium", "none"); store.set("trialUsed", false); store.set("pwSeen", false); sync(); showToast(ns && ns.premium ? "Test unlock cleared · a test-store purchase is still active (clear it in Xcode)" : "Test reset: Premium locked again"); });
@@ -3638,7 +3844,7 @@ const PW = (() => {
     if (t.matches('input[type="range"]') && PREM_SLIDERS.has(t.id)) { if (e.type === "pointerdown" || e.type === "input") previewStart("looks"); return; }
     const card = t.closest('.card[data-card="lamp"],.card[data-card="presets"]'); if (!card) return;
     if (t.closest(".pwlock")) { if (e.type === "click") { e.preventDefault(); e.stopPropagation(); show(card.dataset.card === "lamp" ? "design" : "presets"); } return; }
-    if (t.closest("#presetTabs,#catPick,#catGrid,.grab")) return;      // browsing is free
+    if (t.closest("#presetTabs,#catPick,#catGrid,.grab,#dTabs,.dpane[data-d=room],.dpane[data-d=share]")) return;      // browsing, rooms and sharing are free
     const kind = card.dataset.card === "lamp" ? "design" : "presets";
     // saving your own lamps and presets, and shuffle, are Premium: straight to the paywall
     const save = t.closest("#presetForm,#lampForm,.tile.add,#shuffleBtn");
@@ -3714,8 +3920,8 @@ const PW = (() => {
     if (msg) showToast(msg, 4000);
   };
   // debug builds: open the native Metal lamp with this exact look and these blobs, to compare
-  window.__lullMetalDev = () => { $("#mtlGo").style.display = ""; $("#labGo").style.display = ""; $("#arGo").style.display = ""; };
-  $("#arGo").addEventListener("click", () => {   // test builds: the lamp in your room through the camera
+  window.__lullMetalDev = () => { $("#mtlGo").style.display = ""; $("#labGo").style.display = ""; };
+  $("#arGo").addEventListener("click", () => {   // the lamp in your room through the camera (ARKit, on-device)
     closeSheet();
     const h = [...tone(cur.hot)], c = [...tone(cur.cool)];
     nat("ar", { waxHot: h, waxCool: c, liqTop: [...cur.liqTop], liqBot: [...cur.liqBot] });
@@ -4148,6 +4354,231 @@ window.addEventListener("orientationchange", () => setTimeout(resize, 300));
 
 if (NATIVE) setTimeout(() => { nat("ready"); { const t = themeById(themeId); nat("theme", { name: t.name || themeId, hot: t.hot, cool: t.cool, liqTop: t.liqTop, liqBot: t.liqBot }); } }, 300);
 try { if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {}); } catch (e) {}
+
+/* ---------- Design studio: scenes behind the lamp, tables, your photo, glass reflections; 3D wax ---------- */
+// The scene is painted once into a texture (wall + a tabletop in perspective under the lamp's base); the lamp's
+// shader then lights it each frame. The app's Metal lamp gets the same picture.
+const SCENES = [["glow", "Glow"], ["studio", "Studio"], ["plaster", "Plaster"], ["brick", "Brick"], ["night", "Night window"], ["velvet", "Velvet"], ["concrete", "Concrete"]];
+const SCENE_K = { studio: 0, plaster: 1, brick: 2, night: 3, velvet: 4, concrete: 5, photo: 6 };
+let sceneId = store.get("scene", "glow"), tableI = store.get("table", 0), reflOn = store.get("refl", true);
+function tableOn() { try { return tableI > 0 && sceneId !== "glow"; } catch (e) { return false; } }   // (safe before the studio has loaded)
+let wax3 = store.get("wax3", false), dWax3 = wax3 ? 1 : 0, sceneDirty = true, sceneShown = false;
+const FS_SCENE = `precision highp float;
+uniform vec2 uRes; uniform float uKind, uTable, uBaseY, uCx, uL, uBaseW; uniform sampler2D uPhoto; uniform vec2 uPS;
+float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1.,0.)),u.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),u.x),u.y); }
+float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<5;i++){ s+=a*noise(p); p=p*2.03+17.1; a*=.5; } return s; }
+vec3 wall(vec2 p, vec2 fc){
+  vec3 c;
+  if(uKind<0.5){ c=mix(vec3(0.07,0.065,0.07),vec3(0.025,0.022,0.026),fc.y/uRes.y)*(0.88+0.24*fbm(p*30.)); }
+  else if(uKind<1.5){ float n=fbm(p*3.5)*0.6+fbm(p*16.)*0.4; float st=fbm(vec2(p.x*1.6+p.y*1.2,p.y*7.)); c=vec3(0.44,0.39,0.34)*(0.72+0.36*n)*(0.88+0.2*st); }
+  else if(uKind<2.5){ vec2 b=p*vec2(4.,11.); float row=floor(b.y); b.x+=mod(row,2.)*0.5; vec2 f=fract(b), id=floor(b); float h=hash(id);
+    vec3 bc=mix(vec3(0.34,0.12,0.075),vec3(0.52,0.24,0.14),h)*(0.75+0.4*fbm(p*28.+h*10.))*(0.9+0.2*noise(p*220.));
+    float m=smoothstep(0.,0.045,f.x)*smoothstep(1.,0.955,f.x)*smoothstep(0.,0.09,f.y)*smoothstep(1.,0.91,f.y);
+    c=mix(vec3(0.27,0.25,0.23)*(0.75+0.35*noise(p*90.)),bc,m); }
+  else if(uKind<3.5){ c=vec3(0.075,0.07,0.08)*(0.85+0.25*fbm(p*6.)); vec2 a0=vec2(-0.36,0.5), a1=vec2(0.36,0.97);
+    if(p.x>a0.x&&p.x<a1.x&&p.y>a0.y&&p.y<a1.y){ vec2 w=(p-a0)/(a1-a0); vec3 s=mix(vec3(0.015,0.025,0.06),vec3(0.05,0.04,0.11),w.y); vec3 L=vec3(0.);
+      for(int i=0;i<3;i++){ float sc=5.+float(i)*4.; vec2 g=w*vec2(sc*1.5,sc)+float(i)*7.3; vec2 id=floor(g), f=fract(g)-0.5; float h=hash(id);
+        if(h>0.5){ vec2 off=vec2(hash(id+3.),hash(id+5.))-0.5; float r=0.22+0.16*hash(id+9.); float d=length(f-off*0.4);
+          L+=mix(vec3(1.,0.62,0.28),vec3(0.55,0.72,1.),hash(id+1.))*smoothstep(r,r*0.75,d)*(0.12+0.3*hash(id+2.))*(1.-0.3*float(i)); } }
+      c=s+L*smoothstep(0.85,0.25,w.y);
+      float fr=min(min(w.x,1.-w.x),min(w.y,1.-w.y)), mu=min(abs(w.x-0.5),abs(w.y-0.56));
+      c=mix(c,vec3(0.045,0.04,0.045),1.-smoothstep(0.012,0.022,min(fr,mu))); } }
+  else if(uKind<4.5){ float x=p.x*9.+fbm(vec2(p.x*2.,p.y*0.7))*2.5; float f=sin(x)*0.5+0.5;
+    c=vec3(0.26,0.035,0.065)*(0.25+0.75*pow(f,1.6))*(0.85+0.3*noise(p*vec2(4.,140.)))+vec3(0.12,0.03,0.05)*pow(f,12.)*0.6; }
+  else if(uKind<5.5){ float n=fbm(p*5.)*0.7+fbm(p*24.)*0.3; c=vec3(0.32,0.32,0.33)*(0.68+0.46*n); c*=1.-0.4*step(0.94,noise(p*150.));
+    c*=1.-0.3*(1.-smoothstep(0.,0.006,abs(fract(p.y*2.1)-0.5)-0.494)); }
+  else { vec2 uv=(vec2(fc.x/uRes.x,1.-fc.y/uRes.y)-0.5)*uPS+0.5; c=pow(texture2D(uPhoto,uv).rgb,vec3(2.2))*1.6; }
+  return c;
+}
+vec3 tableTex(vec2 tc){
+  if(uTable<1.5){ float g=tc.y+fbm(tc*vec2(0.8,5.))*0.35+fbm(tc*vec2(0.3,1.))*0.4; float rings=sin(g*42.)*0.5+0.5;
+    vec3 c=mix(vec3(0.10,0.045,0.022),vec3(0.26,0.13,0.06),rings*0.55+noise(vec2(tc.x*6.,tc.y*260.))*0.25+fbm(tc*vec2(2.,9.))*0.3);
+    return c*(1.-0.55*smoothstep(0.975,1.,fract(tc.y*1.7+0.3))); }
+  if(uTable<2.5){ float n=fbm(tc*2.5); float v1=abs(sin((tc.x*0.8+tc.y*1.4+n*2.6)*5.)), v2=abs(sin((tc.x*2.1-tc.y*0.7+fbm(tc*6.)*1.8)*9.));
+    vec3 c=vec3(0.66,0.64,0.62)*(0.88+0.14*fbm(tc*14.)); c=mix(vec3(0.30,0.29,0.30),c,smoothstep(0.,0.09,v1)); return mix(vec3(0.48,0.46,0.46),c,smoothstep(0.,0.05,v2)*0.6+0.4); }
+  return vec3(0.055,0.06,0.066)*(0.75+0.5*fbm(tc*vec2(3.,11.)))*(0.9+0.2*noise(tc*90.));
+}
+void main(){
+  vec2 fc=gl_FragCoord.xy, p=vec2((fc.x-uCx)/uRes.y,fc.y/uRes.y);
+  vec3 c=wall(p,fc);
+  if(uTable>0.5){
+    float yB=uBaseY+0.07*uL, yF=uBaseY-0.17*uL;
+    if(fc.y<yB){
+      if(fc.y>yF){ float d=(yB-fc.y)/(yB-yF), zz=1./(0.3+0.7*d);
+        c=tableTex(vec2((fc.x-uCx)/uL/zz*2.4,zz*1.4))*mix(0.7,1.,d);
+        c*=1.-0.75*smoothstep(uBaseW*1.3,uBaseW*0.8,abs(fc.x-uCx))*exp(-abs(fc.y-uBaseY)/(uL*0.03));   // contact shadow
+        c+=vec3(0.035)*exp(-(yB-fc.y)/(uL*0.004));
+      } else { c=tableTex(vec2((fc.x-uCx)/uL*2.,fc.y/uL*6.))*0.42*(0.55+0.45*smoothstep(yF-uL*0.3,yF,fc.y)); c+=vec3(0.05)*exp(-(yF-fc.y)/(uL*0.004)); }
+    }
+  }
+  gl_FragColor=vec4(pow(max(c,0.),vec3(1./2.2)),1.);
+}`;
+const scv = document.createElement("canvas"), sgl = scv.getContext("webgl", { antialias: false, preserveDrawingBuffer: true });
+let SP = null, SU = {}, sPhotoTex = null, photo = null;   // photo: { w, h }
+if (sgl) {
+  const mk = (t, src) => { const o = sgl.createShader(t); sgl.shaderSource(o, src); sgl.compileShader(o); return o; };
+  SP = sgl.createProgram(); sgl.attachShader(SP, mk(sgl.VERTEX_SHADER, VS)); sgl.attachShader(SP, mk(sgl.FRAGMENT_SHADER, FS_SCENE)); sgl.linkProgram(SP);
+  if (!sgl.getProgramParameter(SP, sgl.LINK_STATUS)) SP = null;
+  else {
+    sgl.useProgram(SP);
+    const bb = sgl.createBuffer(); sgl.bindBuffer(sgl.ARRAY_BUFFER, bb); sgl.bufferData(sgl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), sgl.STATIC_DRAW);
+    const al = sgl.getAttribLocation(SP, "a"); sgl.enableVertexAttribArray(al); sgl.vertexAttribPointer(al, 2, sgl.FLOAT, false, 0, 0);
+    ["uRes", "uKind", "uTable", "uBaseY", "uCx", "uL", "uBaseW", "uPhoto", "uPS"].forEach(n => SU[n] = sgl.getUniformLocation(SP, n));
+    sPhotoTex = sgl.createTexture(); sgl.bindTexture(sgl.TEXTURE_2D, sPhotoTex);
+    for (const [k, v] of [[sgl.TEXTURE_MIN_FILTER, sgl.LINEAR], [sgl.TEXTURE_MAG_FILTER, sgl.LINEAR], [sgl.TEXTURE_WRAP_S, sgl.CLAMP_TO_EDGE], [sgl.TEXTURE_WRAP_T, sgl.CLAMP_TO_EDGE]]) sgl.texParameteri(sgl.TEXTURE_2D, k, v);
+    sgl.texImage2D(sgl.TEXTURE_2D, 0, sgl.RGB, 1, 1, 0, sgl.RGB, sgl.UNSIGNED_BYTE, new Uint8Array([20, 18, 20]));
+  }
+}
+// paint a scene at w×h for a lamp whose base sits at baseY (pixels from the bottom), centre cx, length L
+function paintScene(w, h, id, table, cx, baseY, L, baseW) {
+  if (!SP) return false;
+  scv.width = w; scv.height = h; sgl.viewport(0, 0, w, h); sgl.useProgram(SP);
+  const k = id === "photo" ? 6 : (SCENE_K[id] ?? 0);
+  let ps = [1, 1]; if (k === 6 && photo) { const ia = photo.w / photo.h, sa = w / h; ps = ia > sa ? [sa / ia, 1] : [1, ia / sa]; }
+  sgl.uniform2f(SU.uRes, w, h); sgl.uniform1f(SU.uKind, k); sgl.uniform1f(SU.uTable, table);
+  sgl.uniform1f(SU.uBaseY, baseY); sgl.uniform1f(SU.uCx, cx); sgl.uniform1f(SU.uL, L); sgl.uniform1f(SU.uBaseW, baseW);
+  sgl.uniform2f(SU.uPS, ps[0], ps[1]); sgl.activeTexture(sgl.TEXTURE0); sgl.bindTexture(sgl.TEXTURE_2D, sPhotoTex); sgl.uniform1i(SU.uPhoto, 0);
+  sgl.drawArrays(sgl.TRIANGLES, 0, 3);
+  return true;
+}
+const sceneTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0]));
+let sceneSent = "";
+// called from render(): (re)paint the scene when the choice, the photo, the lamp's shape or the canvas size changed
+function sceneUpdate() {
+  const on = !!lampGeo && sceneId !== "glow" && (sceneId !== "photo" || !!photo);
+  sceneShown = on;
+  if (!on) { if (sceneSent !== "off" && metalOn) { nat("scene", { on: false }); sceneSent = "off"; } return; }
+  if (!sceneDirty) return;
+  sceneDirty = false;
+  const w = Math.max(64, canvas.width >> 1), h = Math.max(64, canvas.height >> 1), k = w / W;
+  if (!paintScene(w, h, sceneId, tableI, lampGeo.cx * k, (H - lampGeo.bottom) * k, lampGeo.L * k, lampGeo.hwMax * 1.25 * k)) return;
+  gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, scv);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  if (NATIVE) { nat("scene", { on: true, img: scv.toDataURL("image/jpeg", 0.9) }); sceneSent = "on"; }
+}
+// the lamp's cap and base mirrored in a glossy tabletop
+const lampRefl = $("#lampRefl");
+function reflSync() {
+  const on = !!lampGeo && sceneShown && tableI > 0;
+  lampRefl.style.display = on ? "" : "none";
+  if (!on) return;
+  if (lampRefl.dataset.k !== svg.innerHTML.length + ":" + W + ":" + H) { lampRefl.setAttribute("viewBox", svg.getAttribute("viewBox")); lampRefl.innerHTML = svg.innerHTML; lampRefl.dataset.k = svg.innerHTML.length + ":" + W + ":" + H; }
+  lampRefl.style.transform = `${svgTf} translate(0px,${(2 * lampGeo.bottom).toFixed(1)}px) scale(1,-1)`;
+  lampRefl.style.opacity = [0, 0.22, 0.32, 0.14][tableI];
+  const y = lampGeo.bottom, mk = `linear-gradient(to bottom, rgba(0,0,0,.9) ${y}px, transparent ${y + lampGeo.L * 0.16}px)`;
+  lampRefl.style.webkitMaskImage = mk; lampRefl.style.maskImage = mk;
+}
+// the Room pane: scene tiles (painted small), tables, your photo, reflections
+const sceneThumbs = {};
+function sceneThumb(id) {
+  const key = id + ":" + tableI + (id === "photo" ? ":" + (photo && photo.k) : "");
+  if (sceneThumbs[key]) return sceneThumbs[key];
+  if (id === "glow") return "";
+  if (!paintScene(90, 150, id, tableI, 45, 34, 110, 18)) return "";
+  return (sceneThumbs[key] = scv.toDataURL("image/jpeg", 0.85));
+}
+function renderScenes() {
+  const box = $("#sceneList"); if (!box) return;
+  const list = photo ? [...SCENES, ["photo", "Your photo"]] : SCENES;
+  box.innerHTML = "";
+  for (const [id, name] of list) {
+    const b = document.createElement("button"); b.className = "scene" + (id === sceneId ? " on" : ""); b.dataset.id = id;
+    const src = sceneThumb(id);
+    b.innerHTML = (src ? `<img alt="" src="${src}">` : `<i class="glowthumb"></i>`) + `<span>${name}</span>`;
+    b.onclick = e => { e.stopPropagation(); pickScene(id); };
+    box.appendChild(b);
+  }
+  [...$("#tableSeg").children].forEach(b => b.classList.toggle("on", +b.dataset.t === tableI));
+  $("#swRefl").classList.toggle("on", reflOn);
+  sceneDirty = true;
+}
+function pickScene(id) {
+  const was = tableOn();
+  sceneId = id; store.set("scene", id); sceneDirty = true; haptic("light");
+  if (viewSel !== "lamp" && !lampPreview) showToast("Scenes show in lamp view");
+  $("#sceneList").querySelectorAll(".scene").forEach(b => b.classList.toggle("on", b.dataset.id === id));
+  if (tableOn() !== was && lampGeo) reshapeLamp();
+}
+[...$("#tableSeg").children].forEach(b => b.addEventListener("click", e => { e.stopPropagation(); const was = tableOn(); tableI = +b.dataset.t; store.set("table", tableI); haptic("light"); renderScenes(); if (tableOn() !== was && lampGeo) reshapeLamp(); }));
+$("#swRefl").addEventListener("click", e => { e.stopPropagation(); reflOn = !reflOn; store.set("refl", reflOn); $("#swRefl").classList.toggle("on", reflOn); haptic("light"); });
+$("#photoBtn").addEventListener("click", e => { e.stopPropagation(); $("#photoIn").click(); });
+function usePhoto(img, keep) {
+  const max = 1600, k = Math.min(1, max / Math.max(img.width, img.height));
+  const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  if (sgl && sPhotoTex) { sgl.bindTexture(sgl.TEXTURE_2D, sPhotoTex); sgl.texImage2D(sgl.TEXTURE_2D, 0, sgl.RGB, sgl.RGB, sgl.UNSIGNED_BYTE, c); }
+  photo = { w: c.width, h: c.height, k: Date.now() };
+  if (keep) { try { const s2 = document.createElement("canvas"), k2 = Math.min(1, 1100 / Math.max(c.width, c.height)); s2.width = Math.round(c.width * k2); s2.height = Math.round(c.height * k2); s2.getContext("2d").drawImage(c, 0, 0, s2.width, s2.height); localStorage.setItem("lullScenePhoto", s2.toDataURL("image/jpeg", 0.82)); } catch (e) {} }
+}
+$("#photoIn").addEventListener("change", () => {
+  const f = $("#photoIn").files && $("#photoIn").files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => { usePhoto(img, true); URL.revokeObjectURL(img.src); renderScenes(); pickScene("photo"); };
+  img.src = URL.createObjectURL(f); $("#photoIn").value = "";
+});
+try { const saved = localStorage.getItem("lullScenePhoto"); if (saved) { const img = new Image(); img.onload = () => { usePhoto(img, false); sceneDirty = true; }; img.src = saved; } } catch (e) {}
+if (sceneId === "photo" && !(() => { try { return localStorage.getItem("lullScenePhoto"); } catch (e) { return null; } })()) sceneId = "glow";
+
+// 3D wax (Lava)
+function sync3d() { $("#sw3d").classList.toggle("on", wax3); }
+$("#sw3d").addEventListener("click", e => { e.stopPropagation(); wax3 = !wax3; store.set("wax3", wax3); sync3d(); haptic("light"); });
+sync3d();
+
+// Design: Lamp, Room and Share
+{
+  const tabs = $("#dTabs"), card = sheet.querySelector('.card[data-card="lamp"]');
+  let dSec = store.get("designSec", "lamp");
+  const show = d => {
+    if (d === "share" && !NATIVE) d = "lamp";
+    dSec = d; store.set("designSec", d);
+    tabs.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.d === d));
+    card.querySelectorAll(".dpane").forEach(p => p.classList.toggle("on", p.dataset.d === d));
+    if (d === "room") renderScenes();
+  };
+  tabs.querySelectorAll("button").forEach(b => b.addEventListener("click", e => { e.stopPropagation(); if (b.dataset.d !== dSec) { haptic("light"); show(b.dataset.d); } }));
+  show(dSec);
+  card.querySelectorAll(".dpane").forEach(p => [...p.children].forEach((el, i) => el.style.setProperty("--i", i)));
+}
+
+// Settings: opens from its own button at the top left; help unfolds in place
+$("#setBtn").addEventListener("click", e => { e.stopPropagation(); haptic("light"); if (openCard === "settings") closeSheet(); else openSheet("settings"); });
+{ const t = $("#helpToggle"), b = $("#helpBox");
+  t.addEventListener("click", e => { e.stopPropagation(); const o = !b.classList.contains("open"); b.classList.toggle("open", o); t.setAttribute("aria-expanded", o); haptic("light"); }); }
+sheet.querySelector('.card[data-card="settings"]').querySelectorAll(":scope > *").forEach((el, i) => el.style.setProperty("--i", i));
+
+// the liquid blob under the open tab
+const tabBlob = $("#tabBlob");
+function moveBlob(name) {
+  const b = name && controls.querySelector(`.ctl[data-card="${name}"]`);
+  if (!b) { tabBlob.classList.remove("on"); return; }
+  const was = tabBlob.classList.contains("on");
+  tabBlob.style.transition = was ? "" : "none";
+  tabBlob.style.setProperty("--bx", b.offsetLeft + "px"); tabBlob.style.setProperty("--bw", b.offsetWidth + "px");
+  if (!was) { void tabBlob.offsetWidth; tabBlob.style.transition = ""; }
+  tabBlob.classList.add("on");
+  tabBlob.classList.remove("go"); void tabBlob.offsetWidth; if (was) tabBlob.classList.add("go");
+}
+// switching tabs while the panel is open: the glass flows from its old shape and place into the new one
+function morphSheet(r0) {
+  const r1 = sheet.getBoundingClientRect(); if (!r1.width || !r1.height) return;
+  const sx = r0.width / r1.width, sy = r0.height / r1.height, dx = r0.left - r1.left, dy = r0.top - r1.top;
+  if (Math.abs(dx) + Math.abs(dy) < 1 && Math.abs(sx - 1) + Math.abs(sy - 1) < 0.01) return;
+  sheet.style.transition = "none"; sheet.style.transformOrigin = "0 0";
+  sheet.style.transform = `translate(${dx}px,${dy}px) scale(${sx},${sy})`;
+  sheet.classList.add("morph"); void sheet.offsetWidth;
+  sheet.style.transition = "transform .52s cubic-bezier(.2,1,.25,1),opacity .28s ease"; sheet.style.transform = "";
+  setTimeout(() => { if (sheet.style.transform === "") { sheet.style.transformOrigin = ""; sheet.style.transition = ""; } sheet.classList.remove("morph"); }, 560);
+}
+
+// the preset tiles' little pictures are decoded quietly after launch, so Presets opens without a hitch
+setTimeout(() => { let i = 0; sheet.querySelectorAll(".tile img, .frame img").forEach(im => setTimeout(() => { if (im.decode) im.decode().catch(() => {}); }, (i++) * 12)); }, 2500);
 
 resize(); seedBlobs(); applyTheme(themeId, true); syncUI(); renderPresets();
 requestAnimationFrame(t0 => { last = t0; requestAnimationFrame(frame); });

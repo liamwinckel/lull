@@ -18,6 +18,13 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
     private var pipeline: MTLRenderPipelineState?
     private var fieldPipeline: MTLRenderPipelineState?
     private var fieldA: MTLTexture?, fieldB: MTLTexture?
+    // dissolves: when the page swaps views or lamps, the last picture is kept and melts into the new one (no fade to black)
+    private var freezePipeline: MTLRenderPipelineState?
+    // the scene behind the lamp (Design > Room), painted by the page
+    private var sceneTex: MTLTexture?, blankTex: MTLTexture?
+    private var freezeTex: MTLTexture?
+    private var freezeReq = false, freezeT0 = 0.0
+    private let freezeDur = 0.55
     private let fieldDiv = 5                  // the soft-terms pass runs at 1/5 of the drawable's width and height
 
     private struct Frame {
@@ -62,6 +69,17 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         guard let ps = try? dev.makeRenderPipelineState(descriptor: pd),
               let fps = try? dev.makeRenderPipelineState(descriptor: fd) else { return }
         queue = q; pipeline = ps; fieldPipeline = fps
+        let bd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
+        blankTex = dev.makeTexture(descriptor: bd)
+        if let zf = lib.makeFunction(name: "freezeFragment") {
+            let zd = MTLRenderPipelineDescriptor()
+            zd.vertexFunction = vf; zd.fragmentFunction = zf
+            let ca = zd.colorAttachments[0]!
+            ca.pixelFormat = v.colorPixelFormat; ca.isBlendingEnabled = true
+            ca.sourceRGBBlendFactor = .sourceAlpha; ca.destinationRGBBlendFactor = .oneMinusSourceAlpha
+            ca.sourceAlphaBlendFactor = .one; ca.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            freezePipeline = try? dev.makeRenderPipelineState(descriptor: zd)
+        }
         v.delegate = self
         v.isOpaque = true
         v.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
@@ -125,9 +143,22 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         }
     }
 
+    /// A new scene picture from the page (JPEG data URL), loaded off the main thread.
+    func setScene(_ b: [String: Any]) {
+        guard let dev = view?.device, let s = b["img"] as? String, let comma = s.firstIndex(of: ","),
+              let data = Data(base64Encoded: String(s[s.index(after: comma)...])) else { return }
+        MTKTextureLoader(device: dev).newTexture(data: data, options: [.SRGB: false, .origin: MTKTextureLoader.Origin.topLeft]) { tex, _ in
+            DispatchQueue.main.async { if let tex { self.sceneTex = tex } }
+        }
+    }
+
+    /// The page is about to swap views or lamps: keep what's on screen now and melt it into what comes next.
+    func dissolve() { freezeReq = true; if let v = view, v.isPaused, !v.isHidden, !frames.isEmpty { v.isPaused = false } }
+
     /// One frame of state from the page.
     func frame(_ b: [String: Any]) {
         guard let v = view, let u = b["u"] as? [NSNumber], u.count >= 52 else { return }
+        var uf = u.prefix(56).map(\.floatValue); while uf.count < 56 { uf.append(uf.count == 54 ? 1 : 0) }   // 52-55: the lamp's glide
         func quads(_ k: String) -> [SIMD4<Float>] {
             guard let a = b[k] as? [NSNumber] else { return [] }
             var out: [SIMD4<Float>] = []; out.reserveCapacity(a.count / 4)
@@ -137,7 +168,7 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         }
         let now = CACurrentMediaTime()
         let ts = ((b["ts"] as? NSNumber)?.doubleValue ?? now * 1000) / 1000
-        let f = Frame(t: ts, u: Array(u.prefix(52)).map(\.floatValue), blobs: quads("b"),
+        let f = Frame(t: ts, u: uf, blobs: quads("b"),
                       ids: (b["id"] as? [NSNumber])?.map { Int32(truncating: $0) } ?? [],
                       bubbles: quads("bb"), bx: quads("bx"), cw: (b["cw"] as? NSNumber)?.floatValue ?? 1)
         if let last = frames.last {
@@ -215,6 +246,7 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         u[0] *= s; u[1] *= s
         u[16] *= s; u[17] *= s                                   // bulb
         u[20] *= s; u[21] *= s; u[22] *= s; u[23] *= s           // glass
+        u[52] *= s; u[53] *= s                                   // glide
         for i in blobs.indices { blobs[i].x *= s; blobs[i].y *= s; blobs[i].z *= s }
         for i in bubbles.indices { bubbles[i].x *= s; bubbles[i].y *= s; bubbles[i].z *= s }
         for i in bx.indices { bx[i].z *= s; bx[i].w *= s }
@@ -245,15 +277,46 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
             fe.endEncoding()
         }
 
+        if freezeReq {
+            freezeReq = false
+            if freezeTex?.width != Int(ds.width) || freezeTex?.height != Int(ds.height), let dev = view.device {
+                let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: view.colorPixelFormat, width: Int(ds.width), height: Int(ds.height), mipmapped: false)
+                td.usage = [.renderTarget, .shaderRead]; td.storageMode = .private
+                freezeTex = dev.makeTexture(descriptor: td)
+            }
+            if let ft = freezeTex {
+                let zp = MTLRenderPassDescriptor()
+                zp.colorAttachments[0].texture = ft; zp.colorAttachments[0].loadAction = .dontCare; zp.colorAttachments[0].storeAction = .store
+                if let ze = cb.makeRenderCommandEncoder(descriptor: zp) {
+                    ze.setRenderPipelineState(pipeline)
+                    ze.setFragmentTexture(fieldA, index: 0); ze.setFragmentTexture(fieldB, index: 1); ze.setFragmentTexture(sceneTex ?? blankTex, index: 2)
+                    u.withUnsafeBytes { ze.setFragmentBytes($0.baseAddress!, length: $0.count, index: 0) }
+                    blobs.withUnsafeBytes { ze.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
+                    bubbles.withUnsafeBytes { ze.setFragmentBytes($0.baseAddress!, length: $0.count, index: 2) }
+                    bx.withUnsafeBytes { ze.setFragmentBytes($0.baseAddress!, length: $0.count, index: 3) }
+                    ze.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                    ze.endEncoding()
+                    freezeT0 = now
+                }
+            }
+        }
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { cb.commit(); return }
         enc.setRenderPipelineState(pipeline)
-        enc.setFragmentTexture(fieldA, index: 0); enc.setFragmentTexture(fieldB, index: 1)
+        enc.setFragmentTexture(fieldA, index: 0); enc.setFragmentTexture(fieldB, index: 1); enc.setFragmentTexture(sceneTex ?? blankTex, index: 2)
         u.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 0) }
         blobs.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
         bubbles.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 2) }
         bx.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 3) }
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        let fk = (now - freezeT0) / freezeDur
+        if fk < 1, let fz = freezePipeline, let ft = freezeTex, ft.width == Int(ds.width) {
+            var a = Float(1 - fk * fk * (3 - 2 * fk))              // smooth melt from the old picture
+            enc.setRenderPipelineState(fz)
+            enc.setFragmentTexture(ft, index: 0)
+            enc.setFragmentBytes(&a, length: 4, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        }
         enc.endEncoding()
         cb.addCompletedHandler { [weak self] cb in
             let ms = (cb.gpuEndTime - cb.gpuStartTime) * 1000
