@@ -115,7 +115,7 @@ final class LiveWall {
         let cropH = min(b.height, b.width * 16 / 9)
         let config = WKSnapshotConfiguration()
         config.rect = CGRect(x: 0, y: (b.height - cropH) / 2, width: b.width, height: cropH)
-        config.snapshotWidth = NSNumber(value: Double(size.width / UIScreen.main.scale))
+        config.snapshotWidth = NSNumber(value: Double(size.width / web.traitCollection.displayScale))
         config.afterScreenUpdates = false
 
         // frames on an even 30 fps timeline; each is filmed at its real moment (÷ slow) so the pace stays true

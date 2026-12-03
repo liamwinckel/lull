@@ -473,7 +473,7 @@
   #tabBlob.on{opacity:1}
   #tabBlob.go{animation:blobGo .5s cubic-bezier(.3,.9,.3,1)}
   @keyframes blobGo{0%{border-radius:26px}35%{border-radius:40% 60% 55% 45%/50% 50% 50% 50%}100%{border-radius:26px}}
-  #topbar{position:absolute;left:0;right:0;top:calc(env(safe-area-inset-top) + 8px);display:flex;justify-content:space-between;padding:0 14px;pointer-events:none;z-index:273;transition:opacity .7s ease}
+  #topbar{position:absolute;left:0;right:0;top:calc(env(safe-area-inset-top) + 8px);display:flex;justify-content:space-between;padding:0 calc(env(safe-area-inset-right) + 14px) 0 calc(env(safe-area-inset-left) + 14px);pointer-events:none;z-index:273;transition:opacity .7s ease}
   #topbar.hidden{opacity:0}
   #topbar.hidden .topbtn{pointer-events:none}
   .topbtn{pointer-events:auto;width:46px;height:46px;border-radius:23px;display:grid;place-items:center;padding:0;color:#fff;transition:transform .35s cubic-bezier(.3,1.5,.5,1),background .3s}
@@ -1568,7 +1568,11 @@ function resize() {
   computeTank();
   if (had) remap(ot, oScale, oLamp);
   drawLamp();
+  // the window changed size (rotating, Split View, Stage Manager, folding): re-fit an open panel and put the lamp
+  // straight into its new place beside it
+  if (had) { glideNow = true; try { if (sheetOpen && openCard) placeSheet(openCard); frameView(); } catch (e) {} glideNow = false; }
 }
+let glideNow = false;
 
 /* ---------- blobs & lava amount ---------- */
 let blobs = [];
@@ -3281,11 +3285,19 @@ function paginate(card) {
   card.appendChild(pager); card.appendChild(dots); sync();
   card.querySelectorAll(":scope > *").forEach((el, i) => el.style.setProperty("--i", i));
 }
+// the screen's safe area (a camera cut-out can sit at any edge, e.g. the folding iPhone's outer screen)
+let safeProbe = null;
+function safeIns() {
+  if (!safeProbe) { safeProbe = document.createElement("div"); safeProbe.style.cssText = "position:fixed;visibility:hidden;pointer-events:none;top:env(safe-area-inset-top);left:env(safe-area-inset-left);right:env(safe-area-inset-right);bottom:env(safe-area-inset-bottom)"; document.body.appendChild(safeProbe); }
+  const r = safeProbe.getBoundingClientRect();
+  return { t: r.top, l: r.left, r: Math.max(0, innerWidth - r.right), b: Math.max(0, innerHeight - r.bottom) };
+}
 function placeSheet(name) {
+  const si = safeIns();
   if (name === "settings") {
     const b = $("#setBtn").getBoundingClientRect(), pw = Math.round(clamp(W * 0.7, 250, 360)), top = b.bottom + 10;
     const rs = sheet.style; sheet.classList.add("fromtop");
-    rs.setProperty("--pw", pw + "px"); rs.setProperty("--sl", "10px"); rs.setProperty("--st", top + "px");
+    rs.setProperty("--pw", pw + "px"); rs.setProperty("--sl", (10 + si.l) + "px"); rs.setProperty("--st", top + "px");
     const sh = Math.round(controls.offsetTop - 12 - top);
     rs.setProperty("--sh", sh + "px"); rs.setProperty("--ox", Math.round(b.left + b.width / 2 - 10) + "px"); rs.height = "";
     return;
@@ -3296,7 +3308,7 @@ function placeSheet(name) {
   const btn = controls.querySelector(`.ctl[data-card="${name}"]`), br = btn ? btn.getBoundingClientRect() : null;
   const bx = br ? br.left + br.width / 2 : W / 2;
   const dw = controls.offsetWidth, dl = controls.getBoundingClientRect().left;
-  const left = tall ? W - pw - 10 : dl;
+  const left = tall ? W - pw - 10 - si.r : dl;
   const rs = sheet.style; rs.setProperty("--pw", (tall ? pw : dw) + "px");
   rs.setProperty("--sl", left + "px"); rs.setProperty("--sb", (H - dockTop + 10) + "px");
   const sh = Math.round(tall ? dockTop - 10 - safeT : Math.min(dockTop - 10 - safeT, H * 0.58));
@@ -3319,6 +3331,13 @@ const glide = bezier(0.4, 0, 0.2, 1);   // eases in and settles softly (a sharp 
 function lampAt(now) { const k = glide((now - lv.t0) / lv.dur); return [0, 1, 2].map(i => lv.a[i] + (lv.b[i] - lv.a[i]) * k); }
 function lampTo(tx, ty, sc) {
   const now = performance.now(), c = lampAt(now);
+  if (glideNow) {   // no slide: the whole window just changed
+    lv.a = [tx, ty, sc]; lv.b = [tx, ty, sc]; lv.t0 = -1e9;
+    try { if (svgAnim) svgAnim.cancel(); if (reflAnim) reflAnim.cancel(); } catch (e) {}
+    svgAnim = reflAnim = null; svgTf = tfOf(lv.b); svg.style.transform = svgTf;
+    if (metalOn) nat("glide", { a: glideU(lv.b), b: glideU(lv.b), dur: 0.05, delay: 0 });
+    return;
+  }
   if (Math.abs(c[0] - tx) + Math.abs(c[1] - ty) + Math.abs(c[2] - sc) < 0.01 && lv.b[2] === sc) return;
   lv.a = c; lv.b = [tx, ty, sc]; lv.t0 = now;
   if (metalOn) {
@@ -3368,9 +3387,9 @@ function frameView() {
   let tx = 0, ty = 0, sc = 1;
   if (sheetOpen && !sheet.classList.contains("picking") && lampGeo && (openCard === "lamp" || openCard === "presets")) {
     const safeT = Math.max(Math.max(0, parseFloat(getComputedStyle(toast).top) - 26) + 6, $("#setBtn").getBoundingClientRect().bottom + 10), bot = controls.offsetTop - 8;
-    const colW = W - pw - 18, c0 = lampGeo.top - 6, c1 = lampGeo.bottom + 6, lw = lampGeo.hwMax * 2.9;
+    const si = safeIns(), colW = W - pw - 18 - si.l - si.r, c0 = lampGeo.top - 6, c1 = lampGeo.bottom + 6, lw = lampGeo.hwMax * 2.9;
     sc = Math.min(1, (bot - safeT) / (c1 - c0), (colW - 6) / lw);
-    tx = 6 + colW / 2 - lampGeo.cx * sc; ty = safeT + ((bot - safeT) - (c1 - c0) * sc) / 2 - c0 * sc;
+    tx = 6 + si.l + colW / 2 - lampGeo.cx * sc; ty = safeT + ((bot - safeT) - (c1 - c0) * sc) / 2 - c0 * sc;
   }
   lampTo(tx, ty, sc);
   document.body.classList.toggle("sidebyside", sc !== 1);

@@ -92,7 +92,7 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         v.delegate = self
         v.isOpaque = true
         v.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
-        v.contentScaleFactor = UIScreen.main.nativeScale
+        v.contentScaleFactor = web.traitCollection.displayScale
         v.autoResizeDrawable = false
         v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         v.isUserInteractionEnabled = false
@@ -119,17 +119,19 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(updateRate), name: .NSProcessInfoPowerStateDidChange, object: nil)
     }
 
+    private weak var rateScreen: UIScreen?
     /// Full refresh rate (120 on ProMotion); 60 in Low Power Mode, to spare the battery.
     @objc private func updateRate() {
         DispatchQueue.main.async {
-            let maxFPS = UIScreen.main.maximumFramesPerSecond
+            // the screen this lamp is on (an iPad, an external display, the folding iPhone's inner screen)
+            let maxFPS = self.view?.window?.windowScene?.screen.maximumFramesPerSecond ?? 60
             self.view?.preferredFramesPerSecond = ProcessInfo.processInfo.isLowPowerModeEnabled ? min(60, maxFPS) : maxFPS
         }
     }
 
     private func applySize() {
         guard let v = view else { return }
-        let s = UIScreen.main.nativeScale * quality
+        let s = v.traitCollection.displayScale * quality
         let want = CGSize(width: (v.bounds.width * s).rounded(), height: (v.bounds.height * s).rounded())
         if want.width > 0, v.drawableSize != want { v.drawableSize = want }
     }
@@ -287,6 +289,9 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
 
     func draw(in view: MTKView) {
         guard let newest = frames.last, let pipeline, let queue else { return }
+        // the window can change size at any time (rotating, Split View, Stage Manager, unfolding): keep every pixel sharp
+        applySize()
+        if view.window != nil, rateScreen !== view.window?.windowScene?.screen { rateScreen = view.window?.windowScene?.screen; updateRate() }
         let now = CACurrentMediaTime()
         let realDT = min(0.1, now - lastDrawT); lastDrawT = now
         // the page has stopped sending (backgrounded, paused): rest on the last frame

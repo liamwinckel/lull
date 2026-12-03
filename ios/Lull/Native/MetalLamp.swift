@@ -58,10 +58,10 @@ final class MetalLampOverlay: UIView, MTKViewDelegate {
         backgroundColor = .black
 
         mtk.delegate = self
-        mtk.preferredFramesPerSecond = UIScreen.main.maximumFramesPerSecond   // 120 on ProMotion
+        mtk.preferredFramesPerSecond = 120                                    // as fast as the screen allows (120 on ProMotion; MTKView caps it)
         mtk.isOpaque = true
         mtk.autoResizeDrawable = true
-        mtk.contentScaleFactor = UIScreen.main.nativeScale                    // every physical pixel
+        mtk.contentScaleFactor = traitCollection.displayScale                  // every physical pixel
         if let layer = mtk.layer as? CAMetalLayer {
             layer.wantsExtendedDynamicRangeContent = true
             layer.colorspace = CGColorSpace(name: CGColorSpace.extendedSRGB)  // same colours as the web lamp, plus room above white

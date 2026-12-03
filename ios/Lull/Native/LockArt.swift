@@ -111,7 +111,7 @@ final class LockArt {
         let w = b.width, h = min(b.height, w * 4 / 3)
         let config = WKSnapshotConfiguration()
         config.rect = CGRect(x: 0, y: (b.height - h) / 2, width: w, height: h)
-        config.snapshotWidth = NSNumber(value: Double(size.width / UIScreen.main.scale))
+        config.snapshotWidth = NSNumber(value: Double(size.width / web.traitCollection.displayScale))
         config.afterScreenUpdates = false
 
         let total = Int(captureSeconds * Double(fps)), blend = Int(blendSeconds * Double(fps)), loop = total - blend

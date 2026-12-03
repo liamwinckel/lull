@@ -198,7 +198,7 @@ final class ARLampViewController: UIViewController {
         }
         roomSub = arView.scene.subscribe(to: SceneEvents.Update.self) { [weak self] _ in   // the room behind the liquid, each frame
             guard let self, self.anchor != nil, let room = self.room, let f = self.arView.session.currentFrame else { return }
-            room.update(f, viewport: self.arView.bounds.size, orientation: self.view.window?.windowScene?.interfaceOrientation ?? .portrait)
+            room.update(f, viewport: self.arView.bounds.size, orientation: self.view.window?.windowScene?.effectiveGeometry.interfaceOrientation ?? .portrait)
         }
     }
 
@@ -387,7 +387,7 @@ final class ARLampViewController: UIViewController {
         let fillTop = y0 + (y1 - y0) * 0.95
         let liq: [SIMD2<Float>] = (0...40).map { i in let t = Float(i) / 40 * 0.95; return [max(glassAt(t) - 0.003, 0.004), y0 + (y1 - y0) * t] }
         if let m = lathe(liq, capBottom: false, capTop: true, v: y0...fillTop) {
-            let px = view.bounds.size, sc = Float(UIScreen.main.scale) * 0.5
+            let px = view.bounds.size, sc = Float(view.traitCollection.displayScale) * 0.5
             room = RoomTexture(width: max(64, Int(Float(px.width) * sc)), height: max(64, Int(Float(px.height) * sc)))
             let mat: RealityKit.Material
             #if targetEnvironment(simulator)

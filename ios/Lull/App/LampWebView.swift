@@ -76,6 +76,9 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
     private func handle(_ type: String, _ b: [String: Any]) {
         switch type {
         case "ready":
+            #if DEBUG
+            if let w = webView { NSLog("LULLSAFE %@ in %@", NSCoder.string(for: w.safeAreaInsets), NSCoder.string(for: w.bounds.size)) }
+            #endif
             AppState.shared.lampReady = true
             if let w = webView, w.alpha < 1 {
                 UIView.animate(withDuration: 0.9, delay: 0.35, options: [.curveEaseOut, .allowUserInteraction]) { w.alpha = 1 }
