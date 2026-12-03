@@ -85,6 +85,7 @@ final class ARLampViewController: UIViewController {
     private let resetBtn = UIButton(type: .system)
     private var warm: AnchorEntity?               // the lamp drawn tiny out of sight at first, so placing it doesn't stall
     private var moving = false
+    private var grab: SIMD3<Float> = .zero        // where the finger holds the lamp, from its foot
     private var lastStir: SIMD2<Float>?
 
     // simulation
@@ -475,16 +476,26 @@ final class ARLampViewController: UIViewController {
         let pt = g.location(in: arView)
         switch g.state {
         case .began:
-            guard arView.hitTest(pt).contains(where: { $0.entity === lampRoot }) else { return }
+            guard arView.hitTest(pt).contains(where: { $0.entity === lampRoot }), let h = onTable(pt, a) else { return }
+            grab = a.position(relativeTo: nil) - h
             moving = true; UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             setHint("Slide to move it, let go to set it down")
         case .changed:
-            guard moving, let r = arView.raycast(from: pt, allowing: .estimatedPlane, alignment: .horizontal).first else { return }
-            var t = a.transform; t.translation = SIMD3(r.worldTransform.columns.3.x, r.worldTransform.columns.3.y, r.worldTransform.columns.3.z)
-            a.move(to: t, relativeTo: nil, duration: 0.08)
+            // slides across the same tabletop it stands on: never sinks into it or jumps to the floor
+            guard moving, let h = onTable(pt, a) else { return }
+            let y = a.position(relativeTo: nil).y, p = h + grab
+            a.setPosition([p.x, y, p.z], relativeTo: nil)
         default:
             if moving { moving = false; UIImpactFeedbackGenerator(style: .soft).impactOccurred(); setHint(placedHint) }
         }
+    }
+
+    /// where the finger's line of sight meets the level the lamp stands on
+    private func onTable(_ pt: CGPoint, _ a: Entity) -> SIMD3<Float>? {
+        guard let r = arView.ray(through: pt), r.direction.y < -0.02 else { return nil }
+        let y = a.position(relativeTo: nil).y, t = (y - r.origin.y) / r.direction.y
+        guard t > 0, t < 6 else { return nil }
+        return r.origin + r.direction * t
     }
 
     /// back to the start: size, turn and place again
