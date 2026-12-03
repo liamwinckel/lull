@@ -151,12 +151,25 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         guard let s = b["img"] as? String, let comma = s.firstIndex(of: ","),
               let data = Data(base64Encoded: String(s[s.index(after: comma)...])) else { return }
         MTKTextureLoader(device: dev).newTexture(data: data, options: [.SRGB: false, .origin: MTKTextureLoader.Origin.topLeft]) { tex, _ in
-            DispatchQueue.main.async { if let tex { self.sceneTex = tex } }
+            DispatchQueue.main.async { if let tex { self.sceneTex = tex }; self.releaseHold() }
         }
     }
 
     /// The page is about to swap views or lamps: keep what's on screen now and melt it into what comes next.
-    func dissolve() { freezeReq = true; if let v = view, v.isPaused, !v.isHidden, !frames.isEmpty { v.isPaused = false } }
+    /// runs JavaScript in the page (set by the web view): keeps the page's cap and base in step with what's drawn here
+    var js: ((String) -> Void)?
+    private var lagSentT = 0.0, lagAcc = 0.0, lagN = 0
+
+    /// a dissolve waiting for its new room: the old picture holds until the room arrives, then all of it melts at once
+    private var freezeHold = false, holdDeadline = 0.0
+    private func releaseHold() {
+        guard freezeHold else { return }
+        freezeHold = false; freezeT0 = CACurrentMediaTime()
+        js?("window.__lullFrozen && window.__lullFrozen()")
+    }
+    func dissolve(waitScene: Bool = false) {
+        if waitScene { freezeHold = true; holdDeadline = CACurrentMediaTime() + 0.6 }
+        freezeReq = true; if let v = view, v.isPaused, !v.isHidden, !frames.isEmpty { v.isPaused = false } }
 
     /// One frame of state from the page.
     func frame(_ b: [String: Any]) {
@@ -208,6 +221,14 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
             playT = pt
         } else { playT = target }
         let showT = playT!
+        // How far behind the page's clock this picture is (the page holds its cap and base back by the same amount,
+        // so frame and lava always move together): buffered lead + time since the newest frame + one refresh to the glass.
+        let refresh = 1.0 / Double(max(view.preferredFramesPerSecond, 30))
+        lagAcc += (newest.t - showT) + (now - lastArrival) + refresh; lagN += 1
+        if now - lagSentT > 0.25, lagN > 0 {
+            js?(String(format: "window.__lullLag && window.__lullLag(%.1f)", lagAcc / Double(lagN) * 1000))
+            lagSentT = now; lagAcc = 0; lagN = 0
+        }
         var a = newest, bF = newest, k: Float = 1
         if let i = frames.lastIndex(where: { $0.t <= showT }) {
             a = frames[i]; bF = a; k = 1
@@ -313,6 +334,7 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             enc.endEncoding()
             cb.present(drawable); cb.commit()
+            if !freezeHold { js?("window.__lullFrozen && window.__lullFrozen()") }   // the page starts its frame's melt now, in step
             return
         }
         enc.setRenderPipelineState(pipeline)
@@ -322,7 +344,8 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         bubbles.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 2) }
         bx.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 3) }
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        let fk = (now - freezeT0) / freezeDur
+        if freezeHold, now > holdDeadline { releaseHold() }              // the room never came: melt anyway
+        let fk = freezeHold ? 0 : (now - freezeT0) / freezeDur
         if fk < 1, let fz = freezePipeline, let ft = freezeTex, ft.width == Int(ds.width) {
             var a = Float(1 - fk * fk * (3 - 2 * fk))              // smooth melt from the old picture
             enc.setRenderPipelineState(fz)

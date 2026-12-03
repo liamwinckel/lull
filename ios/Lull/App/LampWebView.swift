@@ -110,6 +110,7 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
             // the lava is drawn natively (Metal) underneath the page; the page goes see-through over it
             if let w = webView, LavaRenderer.shared.view == nil {
                 LavaRenderer.shared.attach(to: w)
+                LavaRenderer.shared.js = { [weak self] s in self?.run(s) }
                 if LavaRenderer.shared.view != nil {
                     w.backgroundColor = .clear; w.scrollView.backgroundColor = .clear
                     run("window.__lullMetalReady && window.__lullMetalReady()")
@@ -128,7 +129,7 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
             LavaRenderer.shared.setScene(b)
 
         case "dissolve":
-            LavaRenderer.shared.dissolve()
+            LavaRenderer.shared.dissolve(waitScene: (b["wait"] as? Bool) ?? false)
 
         case "metalOn":
             LavaRenderer.shared.setOn(b["on"] as? Bool ?? false)

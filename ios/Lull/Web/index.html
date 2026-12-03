@@ -2110,21 +2110,47 @@ function svgCopy(dst, sfx) {
   dst.setAttribute("viewBox", svg.getAttribute("viewBox") || "");
   dst.innerHTML = svg.innerHTML.replace(/id="([^"]+)"/g, `id="$1${sfx}"`).replace(/url\(#([^)]+)\)/g, `url(#$1${sfx})`).replace(/href="#([^"]+)"/g, `href="#$1${sfx}"`);
 }
-let oldClear = 0;
+let oldClear = 0, reflOld = null, reflFading = false;
+const REFL_A = [0, 0.22, 0.32, 0.14];   // how strongly each table reflects the lamp
 function dissolveTo(fn) {
+  const rfl = document.getElementById("lampRefl");   // (looked up here: the reflection's code is set up further down)
   clearTimeout(oldClear); svgCopy(lampOld, "_o");
+  // the table's reflection melts too: a copy of the old one fades out while the new one fades in
+  if (reflOld) { reflOld.remove(); reflOld = null; }
+  if (rfl.style.display !== "none" && rfl.innerHTML) {
+    reflOld = rfl.cloneNode(false); reflOld.removeAttribute("id");
+    reflOld.innerHTML = rfl.innerHTML.replace(/_r"/g, '_ro"').replace(/_r\)/g, "_ro)");
+    Object.assign(reflOld.style, { position: "absolute", inset: "0", width: "100%", height: "100%", pointerEvents: "none", transformOrigin: "0 0", transition: "none" });
+    rfl.after(reflOld);
+  }
+  rfl.style.transition = "none"; rfl.style.opacity = "0"; reflFading = true;
   lampOld.style.display = svg.style.display; lampOld.style.transform = svg.style.transform;
   for (const [e, o] of [[lampOld, "1"], [svg, "0"]]) { e.style.transition = "none"; e.style.opacity = o; }
-  const go = () => {
-    fn();
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      lampOld.style.transition = "opacity .5s ease"; lampOld.style.opacity = "0";
-      oldClear = setTimeout(() => { lampOld.innerHTML = ""; }, 650);
-      svg.style.transition = "opacity .55s ease"; svg.style.opacity = "1";
-      snapCv.style.transition = "opacity .55s ease"; snapCv.style.opacity = "0";
-    }));
+  // the old frame melts into the new one exactly as the lava does (same moment, same length, same smooth curve)
+  const melt = () => {
+    // the frame may have just been unhidden (full view → lamp): settle its starting look first, or it pops in
+    void svg.getBoundingClientRect(); void lampOld.getBoundingClientRect();
+    const tr = "opacity .55s cubic-bezier(.45,0,.55,1)";
+    lampOld.style.transition = tr; lampOld.style.opacity = "0";
+    oldClear = setTimeout(() => { lampOld.innerHTML = ""; }, 650);
+    svg.style.transition = tr; svg.style.opacity = "1";
+    void rfl.getBoundingClientRect(); rfl.style.transition = tr; rfl.style.opacity = String(REFL_A[tableI] || 0);
+    setTimeout(() => { reflFading = false; }, 600);
+    if (reflOld) { const ro = reflOld; ro.style.transition = tr; ro.style.opacity = "0"; setTimeout(() => { ro.remove(); if (reflOld === ro) reflOld = null; }, 650); }
+    snapCv.style.transition = tr; snapCv.style.opacity = "0";
   };
-  if (metalOn) { nat("dissolve"); go(); } else snapThen = go;
+  const go = () => { fn(); requestAnimationFrame(() => requestAnimationFrame(melt)); };
+  if (metalOn) {
+    // the app freezes its picture of the lava and melts it; it tells us the moment it starts so the frame melts with it
+    let started = false;
+    const start = () => { if (started) return; started = true; window.__lullFrozen = null; melt(); };
+    window.__lullFrozen = start;
+    // the new view's room is painted and sent now; if one is on its way the app holds the old picture until it lands
+    fn(); void svg.getBoundingClientRect(); sceneUpdate();
+    const wait = sceneSending;
+    setTimeout(start, wait ? 700 : 250);             // (if the app's picture is paused, don't wait for it)
+    nat("dissolve", { wait });
+  } else snapThen = go;
 }
 function setView(v, temp) {
   if (!temp) lampPreview = false;
@@ -3209,9 +3235,11 @@ function lampTo(tx, ty, sc) {
   if (Math.abs(c[0] - tx) + Math.abs(c[1] - ty) + Math.abs(c[2] - sc) < 0.01 && lv.b[2] === sc) return;
   lv.a = c; lv.b = [tx, ty, sc]; lv.t0 = now;
 }
-let svgTf = "";
-function placeLamp(now) {   // each frame: where the cap and base sit (the Metal lamp shows a frame ~2 frames late: match it)
-  const v = lampAt(metalOn ? now - Math.min(60, dtS * 2000 + 4) : now);
+let svgTf = "", metalLag = null;
+// the app reports how far behind the page's clock its lava picture is; the cap and base wait the same
+window.__lullLag = ms => { if (ms > 0 && ms < 200) metalLag = metalLag === null ? ms : metalLag + (ms - metalLag) * 0.3; };
+function placeLamp(now) {   // each frame: where the cap and base sit, matched to the moment of the lava on screen
+  const v = lampAt(metalOn ? now - (metalLag !== null ? metalLag : Math.min(60, dtS * 2000 + 4)) : now);
   const tf = v[2] === 1 && !v[0] && !v[1] ? "" : `translate(${v[0].toFixed(2)}px,${v[1].toFixed(2)}px) scale(${v[2].toFixed(5)})`;
   if (tf !== svgTf) { svgTf = tf; svg.style.transform = tf; }
   if (!metalOn && lampGeo) {
@@ -4558,7 +4586,7 @@ function reflSync() {
   if (!on) return;
   if (lampRefl.dataset.k !== String(reflKey)) { svgCopy(lampRefl, "_r"); lampRefl.dataset.k = String(reflKey); }
   lampRefl.style.transform = `${svgTf} translate(0px,${(2 * lampGeo.bottom).toFixed(1)}px) scale(1,-1)`;
-  lampRefl.style.opacity = [0, 0.22, 0.32, 0.14][tableI];
+  if (!reflFading) lampRefl.style.opacity = REFL_A[tableI];
   const y = lampGeo.bottom, mk = `linear-gradient(to bottom, rgba(0,0,0,.9) ${y}px, transparent ${y + lampGeo.L * 0.16}px)`;
   if (lampRefl.style.maskImage !== mk) { lampRefl.style.webkitMaskImage = mk; lampRefl.style.maskImage = mk; }
 }
