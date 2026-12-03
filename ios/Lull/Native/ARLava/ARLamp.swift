@@ -16,6 +16,7 @@ final class ARLampViewController: UIViewController {
         var cap: [SIMD2<Float>] = [], base: [SIMD2<Float>] = [], glassR: [Float] = []
         var glassY0: Float = 0.18, glassY1: Float = 0.84
         var capImg: CGImage?, baseImg: CGImage?
+        var liq: [SIMD3<Float>] = []           // the liquid's colour from the bottom of the glass to the top, as the lamp draws it
         var mat = "chrome", capMat = "chrome"
         var light: Float = 0.55, glow: Float = 0.5, metal: Float = 0, depth: Float = 0, wax3: Float = 0, amount: Float = 0.5, speed: Float = 0.5
         init(_ b: [String: Any]) {
@@ -40,6 +41,7 @@ final class ARLampViewController: UIViewController {
             light = f("light", light); glow = f("glow", glow); metal = f("metal", metal); depth = f("depth", depth)
             wax3 = f("wax3", wax3); amount = f("amount", amount); speed = f("speed", speed)
             mat = b["mat"] as? String ?? mat; capMat = b["capMat"] as? String ?? mat
+            liq = (b["liq"] as? [[NSNumber]] ?? []).compactMap { $0.count >= 3 ? SIMD3($0[0].floatValue, $0[1].floatValue, $0[2].floatValue) : nil }
             if let g = b["glass"] as? [String: Any], let r = g["r"] as? [NSNumber], r.count > 2 {
                 glassR = r.map(\.floatValue); glassY0 = (g["y0"] as? NSNumber)?.floatValue ?? glassY0; glassY1 = (g["y1"] as? NSNumber)?.floatValue ?? glassY1
                 cap = rows(b["cap"]); base = rows(b["base"])
@@ -55,6 +57,11 @@ final class ARLampViewController: UIViewController {
     }
 
     var onClose: (() -> Void)?
+    /// runs JavaScript in the lamp's page (touches in the room go back to the lamp)
+    var js: ((String) -> Void)?
+    /// the one on screen, for the lamp's frames
+    static weak var current: ARLampViewController?
+    private var feedBusy = false
     private let look: Look
     private var arView: ARView!
     private let lampRoot = ModelEntity()          // what you move, turn and pinch
@@ -76,10 +83,8 @@ final class ARLampViewController: UIViewController {
     // simulation
     private let simQ = DispatchQueue(label: "lull.ar.lava", qos: .userInteractive)
     private var core: OpaquePointer?
-    private var timer: DispatchSourceTimer?
     private let maxV = 60000, maxI = 360000
     private var vbuf: [Float] = [], ibuf: [UInt32] = []
-    private var pending = false                   // touched on simQ only
 
     /// preview: no camera (simulator / devices without AR): the lamp on its own, for checking the 3D lamp
     private let preview: Bool
@@ -96,11 +101,12 @@ final class ARLampViewController: UIViewController {
 
         if preview {
             arView.environment.background = .color(UIColor(red: 0.06, green: 0.05, blue: 0.06, alpha: 1))
+            arView.environment.lighting.intensityExponent = -1.5    // roughly a dim room, like the phone's camera sees
             buildLamp(); buildUI()
             let a = AnchorEntity(world: .zero); a.addChild(lampRoot); arView.scene.addAnchor(a); anchor = a
             let cam = PerspectiveCamera(); cam.camera.fieldOfViewInDegrees = 40
             cam.look(at: [0, 0.2, 0], from: [0, 0.32, 0.9], relativeTo: nil); a.addChild(cam)
-            let key = DirectionalLight(); key.light.intensity = 1500; key.look(at: .zero, from: [-0.5, 1, 1], relativeTo: nil); a.addChild(key)
+            let key = DirectionalLight(); key.light.intensity = 600; key.look(at: .zero, from: [-0.5, 1, 1], relativeTo: nil); a.addChild(key)
             moveGestures = arView.installGestures([.rotation, .scale], for: lampRoot)
             arView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap(_:))))
             setHint("Preview without camera (this device can't do AR)")
@@ -120,15 +126,39 @@ final class ARLampViewController: UIViewController {
         startSim()
     }
 
+    /// The wax comes from the lamp itself (see feed); this only sets up the 3D grid it's built in, in this glass.
     private func startSim() {
-        let n = Int32(min(1500, max(450, 500 + look.amount * 1000)))
         let radii = look.glassR.map { $0 / simK }
-        core = radii.withUnsafeBufferPointer { lava_create_shaped(n, H, 7, $0.baseAddress, Int32(radii.count)) }
+        core = radii.withUnsafeBufferPointer { lava_create_shaped(1, H, 7, $0.baseAddress, Int32(radii.count)) }
         vbuf = [Float](repeating: 0, count: maxV * 8); ibuf = [UInt32](repeating: 0, count: maxI)
-        let t = DispatchSource.makeTimerSource(queue: simQ)
-        t.schedule(deadline: .now(), repeating: .milliseconds(33))
-        t.setEventHandler { [weak self] in self?.tick() }
-        t.resume(); timer = t
+        ARLampViewController.current = self
+    }
+
+    /// One frame of the lamp's wax: its lobes (across, up, radius in lamp heights; heat; blob id) → a 3D surface.
+    func feed(_ b: [String: Any]) {
+        guard !feedBusy, let a = b["b"] as? [NSNumber], let c = core else { return }
+        feedBusy = true
+        let raw = a.map(\.floatValue), y0 = look.glassY0, y1 = look.glassY1, k = simK, gr = look.glassR
+        simQ.async { [weak self] in
+            guard let self else { return }
+            let n = raw.count / 5
+            var balls = [Float](repeating: 0, count: max(n, 1) * 5)
+            for i in 0..<n {
+                let u = raw[i * 5], v = raw[i * 5 + 1], r = raw[i * 5 + 2], ht = raw[i * 5 + 3], id = Int(raw[i * 5 + 4])
+                // the lamp is flat: each blob gets its own steady place a little in front of or behind the middle,
+                // never further than the glass allows beside it
+                let t = max(0, min(1, (v - y0) / max(y1 - y0, 1e-3))), f = t * Float(gr.count - 1), j = min(Int(f), gr.count - 2)
+                let wall = gr[j] + (gr[j + 1] - gr[j]) * (f - Float(j))
+                let h = Float((id &* 2654435761) & 0xffff) / 65535 - 0.5
+                let z = h * max(0, wall - abs(u) - r * 0.8) * 0.9
+                balls[i * 5] = u / k; balls[i * 5 + 1] = (v - y0) / k; balls[i * 5 + 2] = z / k; balls[i * 5 + 3] = r / k; balls[i * 5 + 4] = ht
+            }
+            var ni: Int32 = 0
+            let nv = self.vbuf.withUnsafeMutableBufferPointer { vb in self.ibuf.withUnsafeMutableBufferPointer { ib in balls.withUnsafeBufferPointer { bb in
+                lava_mesh_balls(c, bb.baseAddress, Int32(n), vb.baseAddress, Int32(self.maxV), ib.baseAddress, Int32(self.maxI), &ni) } } }
+            let v = Array(self.vbuf[0..<Int(nv) * 8]), ix = Array(self.ibuf[0..<Int(ni)])
+            DispatchQueue.main.async { self.upload(v, ix); self.feedBusy = false }
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -153,31 +183,10 @@ final class ARLampViewController: UIViewController {
     }
 
     deinit {
-        timer?.cancel()
         if let c = core { simQ.async { lava_destroy(c) } }
     }
 
     // MARK: lava
-
-    private func tick() {
-        guard let c = core else { return }
-        let p = c
-        stepAcc += 0.5 + look.speed            // flow speed: half to one and a half steps a tick
-        while stepAcc >= 1 { lava_step(p); stepAcc -= 1 }
-        if pending { return }                    // the last surface hasn't reached the screen yet
-        var ni: Int32 = 0
-        let nv = vbuf.withUnsafeMutableBufferPointer { vb in
-            ibuf.withUnsafeMutableBufferPointer { ib in
-                lava_mesh(p, vb.baseAddress, Int32(maxV), ib.baseAddress, Int32(maxI), &ni)
-            }
-        }
-        let v = Array(vbuf[0..<Int(nv) * 8]), i = Array(ibuf[0..<Int(ni)])
-        pending = true
-        DispatchQueue.main.async { [weak self] in
-            self?.upload(v, i)
-            self?.simQ.async { self?.pending = false }
-        }
-    }
 
     private func upload(_ v: [Float], _ i: [UInt32]) {
         guard let m = waxMesh else { return }
@@ -247,21 +256,23 @@ final class ARLampViewController: UIViewController {
         if let img, let tex = try? TextureResource.generate(from: img, options: .init(semantic: .color)) {
             m.baseColor = .init(tint: .white, texture: .init(tex))
         } else { m.baseColor = .init(tint: color(fallback)) }
-        m.metallic = .init(floatLiteral: dull ? 0.08 : 0.9); m.roughness = .init(floatLiteral: dull ? 0.5 : 0.26)
-        m.clearcoat = .init(floatLiteral: dull ? 0.2 : 0.4)
+        m.metallic = .init(floatLiteral: dull ? 0.05 : 0.7); m.roughness = .init(floatLiteral: dull ? 0.55 : 0.34)
+        m.clearcoat = .init(floatLiteral: dull ? 0.05 : 0.08)
+        if let img, let tex = try? TextureResource.generate(from: img, options: .init(semantic: .color)) {   // keeps its own colour in a dim room
+            m.emissiveColor = .init(color: .white, texture: .init(tex)); m.emissiveIntensity = dull ? 0.12 : 0.18
+        }
         if name.lowercased().contains("neon") { m.emissiveColor = .init(color: color(look.waxHot)); m.emissiveIntensity = 1.2 }
         return m
     }
 
-    /// the liquid's colour, from its bottom colour up to its top colour
+    /// the liquid's colour down the glass, exactly as the lamp draws it (or its two colours, lit from below)
     private func liquidTexture() -> TextureResource? {
-        let h = 64, cs = CGColorSpaceCreateDeviceRGB()
+        let cols: [SIMD3<Float>] = !look.liq.isEmpty ? look.liq : (0..<32).map { i in
+            let t = Float(i) / 31; return simd_mix(look.liqBot, look.liqTop, SIMD3(repeating: t)) * (1.8 + 1.6 * (1 - t) * (1 - t)) }
+        let h = cols.count, cs = CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(data: nil, width: 4, height: h, bitsPerComponent: 8, bytesPerRow: 16, space: cs, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
-        for y in 0..<h {
-            let t = Float(y) / Float(h - 1)                          // image row 0 = the top of the liquid
-            // lit by the bulb below: warmer and brighter toward the bottom
-            let c = simd_mix(look.liqTop, look.liqBot, SIMD3(repeating: t)) * (1.8 + 1.6 * t * t) + look.waxHot * 0.12 * t * t
-            ctx.setFillColor(color(c).cgColor); ctx.fill(CGRect(x: 0, y: h - 1 - y, width: 4, height: 1))
+        for (i, c) in cols.enumerated() {                         // drawn bottom-up: CGContext's origin is the bottom
+            ctx.setFillColor(color(c).cgColor); ctx.fill(CGRect(x: 0, y: i, width: 4, height: 1))
         }
         guard let img = ctx.makeImage() else { return nil }
         return try? TextureResource.generate(from: img, options: .init(semantic: .color))
@@ -313,11 +324,12 @@ final class ARLampViewController: UIViewController {
             waxMesh = m
             var wax = PhysicallyBasedMaterial()
             let mt = look.metal
-            wax.baseColor = .init(tint: color(simd_mix(look.waxCool, SIMD3<Float>(0.85, 0.86, 0.9), SIMD3(repeating: mt))))
-            wax.emissiveColor = .init(color: color(look.waxHot))
-            wax.emissiveIntensity = (0.25 + 0.9 * look.glow) * (1 - 0.6 * mt)          // Halo: how much it glows
+            let waxMid = simd_mix(look.waxCool, look.waxHot, SIMD3(repeating: 0.4))
+            wax.baseColor = .init(tint: color(simd_mix(waxMid, SIMD3<Float>(0.85, 0.86, 0.9), SIMD3(repeating: mt))))
+            wax.emissiveColor = .init(color: color(simd_mix(look.waxCool, look.waxHot, SIMD3(repeating: 0.55))))
+            wax.emissiveIntensity = (0.75 + 0.5 * look.glow) * (1 - 0.6 * mt)          // Halo: how much it glows
             wax.metallic = .init(floatLiteral: mt); wax.roughness = .init(floatLiteral: 0.3 - 0.22 * mt)
-            wax.clearcoat = .init(floatLiteral: 0.25 + 0.6 * max(look.depth, look.wax3)); wax.clearcoatRoughness = 0.15
+            wax.clearcoat = .init(floatLiteral: 0.12 + 0.45 * max(look.depth, look.wax3)); wax.clearcoatRoughness = 0.15
             wax.faceCulling = .none
             let e = ModelEntity(mesh: try MeshResource(from: m), materials: [wax])
             e.position = [0, y0, 0]; e.scale = SIMD3(repeating: simK)
@@ -328,13 +340,10 @@ final class ARLampViewController: UIViewController {
         // liquid, shaded from its bottom colour to its top colour
         let fillTop = y0 + (y1 - y0) * 0.95
         let liq: [SIMD2<Float>] = (0...40).map { i in let t = Float(i) / 40 * 0.95; return [max(glassAt(t) - 0.003, 0.004), y0 + (y1 - y0) * t] }
-        if let m = lathe(liq, capBottom: true, capTop: true, v: y0...fillTop) {
-            var mat = PhysicallyBasedMaterial()
-            if let tex = liquidTexture() { mat.baseColor = .init(tint: .white, texture: .init(tex)); mat.emissiveColor = .init(color: color(look.liqBot, 1.2), texture: .init(tex)) }
-            else { mat.baseColor = .init(tint: color(look.liqBot, 1.3)); mat.emissiveColor = .init(color: color(look.liqBot, 1.4)) }
-            mat.emissiveIntensity = 0.45 + 0.45 * look.light
-            mat.roughness = 0.1
-            mat.blending = .transparent(opacity: .init(floatLiteral: 0.5))
+        if let m = lathe(liq, capBottom: false, capTop: true, v: y0...fillTop) {
+            var mat = UnlitMaterial(applyPostProcessToneMap: false)   // exactly the colour the lamp shows, whatever the room's light
+            if let tex = liquidTexture() { mat.color = .init(tint: .white, texture: .init(tex)) } else { mat.color = .init(tint: color(look.liqBot, 1.4)) }
+            mat.faceCulling = .front                               // only its far side: a solid wall of colour behind the wax, which sits in front
             let e = ModelEntity(mesh: m, materials: [mat])
             e.components.set(ModelSortGroupComponent(group: sortGroup, order: 1))
             body.addChild(e)
@@ -343,9 +352,9 @@ final class ARLampViewController: UIViewController {
         let glassP: [SIMD2<Float>] = (0...48).map { i in let t = Float(i) / 48; return [glassAt(t) + 0.002, y0 + (y1 - y0) * t] }
         if let m = lathe(glassP, segments: 96) {
             var g = PhysicallyBasedMaterial()
-            g.baseColor = .init(tint: .white); g.roughness = 0.02; g.metallic = 0.0; g.specular = 1.0
+            g.baseColor = .init(tint: .white); g.roughness = 0.04; g.metallic = 0.0; g.specular = 0.5
             g.clearcoat = 1.0; g.clearcoatRoughness = 0.02
-            g.blending = .transparent(opacity: .init(floatLiteral: 0.1))
+            g.blending = .transparent(opacity: .init(floatLiteral: 0.05))
             let e = ModelEntity(mesh: m, materials: [g])
             e.components.set(ModelSortGroupComponent(group: sortGroup, order: 2))
             e.components.set(GroundingShadowComponent(castsShadow: true))
@@ -359,24 +368,22 @@ final class ARLampViewController: UIViewController {
 
     // MARK: stirring
 
-    /// where a touch meets the lamp, in the simulation's units (nil if it misses)
-    private func simPoint(_ pt: CGPoint) -> SIMD2<Float>? {
+    /// where a touch meets the lamp: across and up, in lamp heights (nil if it misses)
+    private func lampPoint(_ pt: CGPoint) -> SIMD2<Float>? {
         guard let hit = arView.hitTest(pt).first(where: { $0.entity === lampRoot }) else { return nil }
         let l = body.convert(position: hit.position, from: nil)
-        return SIMD2(l.x / simK, (l.y - look.glassY0) / simK)
+        return SIMD2(l.x, l.y)
     }
-    private func stir(_ p: SIMD2<Float>, _ d: SIMD2<Float>, _ r: Float) {
-        simQ.async { [weak self] in if let c = self?.core { lava_stir(c, p.x, p.y, d.x, d.y, r) } }
+    private func touch(_ type: String, _ p: SIMD2<Float>) {
+        js?("window.__lullARPointer && window.__lullARPointer('\(type)', \(p.x), \(p.y))")
     }
     @objc private func pan(_ g: UIPanGestureRecognizer) {
         guard stirMode else { return }
-        let p = simPoint(g.location(in: arView))
+        let p = lampPoint(g.location(in: arView))
         switch g.state {
-        case .began: lastStir = p
-        case .changed:
-            if let p, let a = lastStir { stir(p, (p - a) * 0.35, 0.26) }
-            lastStir = p ?? lastStir
-        default: lastStir = nil
+        case .began: if let p { touch("pointerdown", p); lastStir = p }
+        case .changed: if let p { touch(lastStir == nil ? "pointerdown" : "pointermove", p); lastStir = p }
+        default: if let p = p ?? lastStir { touch("pointerup", p) }; lastStir = nil
         }
     }
     @objc private func toggleMode() {
@@ -399,8 +406,8 @@ final class ARLampViewController: UIViewController {
 
     @objc private func tap(_ g: UITapGestureRecognizer) {
         let pt = g.location(in: arView)
-        if anchor != nil, let p = simPoint(pt) {   // a tap on the lamp nudges the wax
-            stir(p, [0, 0.06], 0.32); UIImpactFeedbackGenerator(style: .soft).impactOccurred(); return
+        if anchor != nil, let p = lampPoint(pt) {   // a tap on the lamp: like tapping the lava (a blob splits)
+            touch("pointerdown", p); touch("pointerup", p); UIImpactFeedbackGenerator(style: .soft).impactOccurred(); return
         }
         if preview { return }
         guard let r = arView.raycast(from: pt, allowing: .estimatedPlane, alignment: .horizontal).first else {
@@ -423,7 +430,7 @@ final class ARLampViewController: UIViewController {
             modeBtn.isHidden = false
             UIImpactFeedbackGenerator(style: .soft).impactOccurred()
         }
-        setHint(stirMode ? "Drag through the lamp to stir the wax" : "Drag to move · twist to turn · pinch to resize · tap the lamp to nudge the wax")
+        setHint(stirMode ? "Drag through the lamp to stir the wax" : "Drag to move · twist to turn · pinch to resize · tap a blob to split it")
     }
 
     // MARK: overlay
@@ -469,7 +476,7 @@ final class ARLampViewController: UIViewController {
     private func setHint(_ s: String) { hint.text = "   \(s)   " }
 
     @objc private func closeTap() {
-        timer?.cancel(); timer = nil
+        ARLampViewController.current = nil
         dismiss(animated: true) { [onClose] in onClose?() }
     }
 

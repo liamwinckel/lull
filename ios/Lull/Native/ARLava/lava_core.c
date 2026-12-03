@@ -195,6 +195,8 @@ void lava_step(LavaCore *c) {
 // ---------- surface ----------
 static const int EDGES[12][2] = { {0,1},{2,3},{4,5},{6,7},{0,2},{1,3},{4,6},{5,7},{0,4},{1,5},{2,6},{3,7} };
 
+static int polygonize(LavaCore *c, float iso, float *verts, int maxVerts, uint32_t *indices, int maxIndices, int *outIndexCount);
+
 int lava_mesh(LavaCore *c, float *verts, int maxVerts, uint32_t *indices, int maxIndices, int *outIndexCount) {
   const int MX = c->MX, MY = c->MY, MZ = c->MZ, PX = MX + 1, PY = MY + 1, PZ = MZ + 1;
   const float x0 = -c->half, y0 = c->y0, z0 = -c->half, inv = 1.0f / CS, kr2 = KR * KR;
@@ -211,21 +213,27 @@ int lava_mesh(LavaCore *c, float *verts, int maxVerts, uint32_t *indices, int ma
           float q = 1 - d2 / kr2, w = q * q * q; size_t g = (size_t)i + PX * ((size_t)j + PY * k);
           c->F[g] += w; c->FT[g] += w * t; } } }
   }
-  // vertices: one per cell the surface passes through
+  return polygonize(c, ISO, verts, maxVerts, indices, maxIndices, outIndexCount);
+}
+
+// surface nets over the density grid in c->F (temperature-weighted in c->FT) at level iso
+static int polygonize(LavaCore *c, float iso, float *verts, int maxVerts, uint32_t *indices, int maxIndices, int *outIndexCount) {
+  const int MX = c->MX, MY = c->MY, MZ = c->MZ, PX = MX + 1, PY = MY + 1;
+  const float x0 = -c->half, y0 = c->y0, z0 = -c->half;
   int nv = 0, ni = 0;
   for (int k = 0; k < MZ; k++) for (int j = 0; j < MY; j++) for (int i = 0; i < MX; i++) {
     size_t cell = (size_t)i + MX * ((size_t)j + MY * k);
     float v[8], vt[8]; int mask = 0;
     for (int q = 0; q < 8; q++) {
       size_t g = (size_t)(i + (q & 1)) + PX * ((size_t)(j + ((q >> 1) & 1)) + PY * (k + ((q >> 2) & 1)));
-      v[q] = c->F[g]; vt[q] = c->FT[g]; if (v[q] > ISO) mask |= 1 << q;
+      v[q] = c->F[g]; vt[q] = c->FT[g]; if (v[q] > iso) mask |= 1 << q;
     }
     if (mask == 0 || mask == 255 || nv >= maxVerts) { c->cellV[cell] = -1; continue; }
     float ax = 0, ay = 0, az = 0; int cnt = 0;
     for (int e = 0; e < 12; e++) {
       int a = EDGES[e][0], b = EDGES[e][1];
       if (((mask >> a) & 1) == ((mask >> b) & 1)) continue;
-      float tt = (ISO - v[a]) / (v[b] - v[a]);
+      float tt = (iso - v[a]) / (v[b] - v[a]);
       ax += (a & 1) + tt * ((b & 1) - (a & 1));
       ay += ((a >> 1) & 1) + tt * (((b >> 1) & 1) - ((a >> 1) & 1));
       az += ((a >> 2) & 1) + tt * (((b >> 2) & 1) - ((a >> 2) & 1));
@@ -249,10 +257,10 @@ int lava_mesh(LavaCore *c, float *verts, int maxVerts, uint32_t *indices, int ma
     size_t cell = (size_t)i + MX * ((size_t)j + MY * k);
     if (c->cellV[cell] < 0) continue;
     size_t g0 = (size_t)i + PX * ((size_t)j + PY * k);
-    int in0 = c->F[g0] > ISO;
+    int in0 = c->F[g0] > iso;
     const size_t gstep[3] = { 1, (size_t)PX, (size_t)PX * PY };
     for (int a = 0; a < 3; a++) {
-      int in1 = c->F[g0 + gstep[a]] > ISO;
+      int in1 = c->F[g0 + gstep[a]] > iso;
       if (in0 == in1) continue;
       int u = (a + 1) % 3, w = (a + 2) % 3;
       int c0 = c->cellV[cell], c1 = c->cellV[cell - step[u]], c2 = c->cellV[cell - step[u] - step[w]], c3 = c->cellV[cell - step[w]];
@@ -263,4 +271,25 @@ int lava_mesh(LavaCore *c, float *verts, int maxVerts, uint32_t *indices, int ma
   }
   *outIndexCount = ni;
   return nv;
+}
+
+// The main lamp's own wax: n lobes (x, y, z, r, heat; lamp units), blended exactly like the lamp's shader
+// (each lobe adds 2.646 (1 - d^2 / (3.61 r^2))^3; the surface is where the sum reaches 1).
+int lava_mesh_balls(LavaCore *c, const float *balls, int n, float *verts, int maxVerts, uint32_t *indices, int maxIndices, int *outIndexCount) {
+  const int PX = c->MX + 1, PY = c->MY + 1, PZ = c->MZ + 1;
+  const float x0 = -c->half, y0 = c->y0, z0 = -c->half, inv = 1.0f / CS;
+  memset(c->F, 0, (size_t)PX * PY * PZ * sizeof(float)); memset(c->FT, 0, (size_t)PX * PY * PZ * sizeof(float));
+  for (int b = 0; b < n; b++) {
+    const float *B = balls + b * 5; float bx = B[0], by = B[1], bz = B[2], r = B[3], ht = B[4];
+    if (r <= 0) continue;
+    float R2 = r * r * 3.61f, R = sqrtf(R2); int reach = (int)ceilf(R * inv) + 1;
+    int gi = (int)floorf((bx - x0) * inv), gj = (int)floorf((by - y0) * inv), gk = (int)floorf((bz - z0) * inv);
+    for (int k = gk - reach; k <= gk + reach; k++) { if (k < 1 || k >= PZ - 1) continue; float dz = z0 + k * CS - bz;
+      for (int j = gj - reach; j <= gj + reach; j++) { if (j < 1 || j >= PY - 1) continue; float dy = y0 + j * CS - by;
+        for (int i = gi - reach; i <= gi + reach; i++) { if (i < 1 || i >= PX - 1) continue; float dx = x0 + i * CS - bx;
+          float d2 = dx * dx + dy * dy + dz * dz; if (d2 >= R2) continue;
+          float q = 1 - d2 / R2, w = q * q * q * 2.646f; size_t g = (size_t)i + PX * ((size_t)j + PY * k);
+          c->F[g] += w; c->FT[g] += w * ht; } } }
+  }
+  return polygonize(c, 1.0f, verts, maxVerts, indices, maxIndices, outIndexCount);
 }

@@ -199,13 +199,17 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
             if #available(iOS 18.0, *), ARWorldTrackingConfiguration.isSupported || canPreview, let root = webView?.window?.rootViewController {
                 var top = root; while let p = top.presentedViewController { top = p }
                 let vc = ARLampViewController(payload: b, preview: !ARWorldTrackingConfiguration.isSupported)
-                vc.modalPresentationStyle = .fullScreen
-                vc.onClose = { [weak self] in self?.run("window.__lullHold = false") }
-                run("window.__lullHold = true")   // the lamp behind rests while AR uses the GPU
-                top.present(vc, animated: true)
+                vc.modalPresentationStyle = .overFullScreen   // keeps the page live underneath: it runs the wax for the room
+                vc.js = { [weak self] s in self?.run(s) }
+                vc.onClose = { [weak self] in self?.run("window.__lullAREnd && window.__lullAREnd()") }
+                top.present(vc, animated: true) { [weak self] in self?.run("window.__lullARMode && window.__lullARMode(true)") }
             } else {
                 run("window.__lullToast && window.__lullToast('View in your room needs an iPhone with AR')")
             }
+
+        case "arf":
+            // one frame of the lamp's wax for the room
+            if #available(iOS 18.0, *) { ARLampViewController.current?.feed(b) }
 
         case "chime":
             LullAudio.shared.chime()

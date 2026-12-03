@@ -23,4 +23,7 @@ void lava_set_heat(LavaCore *c, float k);
 /// Returns the vertex count; *outIndexCount gets the index count. Stops cleanly if the buffers fill.
 int lava_mesh(LavaCore *c, float *verts, int maxVerts, uint32_t *indices, int maxIndices, int *outIndexCount);
 
+/// The wax from explicit lobes: n × (x, y, z, r, heat) in lamp units. Same output as lava_mesh.
+int lava_mesh_balls(LavaCore *c, const float *balls, int n, float *verts, int maxVerts, uint32_t *indices, int maxIndices, int *outIndexCount);
+
 #endif

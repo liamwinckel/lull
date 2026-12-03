@@ -2182,7 +2182,8 @@ function tone(c) {
   _tc[0] = clamp(y + 0.956 * i + 0.621 * q, 0, 1); _tc[1] = clamp(y - 0.272 * i - 0.647 * q, 0, 1); _tc[2] = clamp(y - 1.106 * i + 1.703 * q, 0, 1);
   return _tc.slice();
 }
-function render() {
+// every blob as the lobes the shader draws (into arr/lid); returns how many
+function packLobes() {
   const bs = 1 + 0.14 * breathLvl;
   let n = 0;
   for (const b of [...blobs.filter(b => !b.p && !b.dying), ...blobs.filter(b => b.p), ...blobs.filter(b => !b.p && b.dying)]) {
@@ -2229,6 +2230,10 @@ function render() {
       arr[n * 4] = (b.x + ox) * S; arr[n * 4 + 1] = (H - b.y - oy) * S; arr[n * 4 + 2] = lr * bs * S; arr[n * 4 + 3] = hv + (dyingFlag || (i === 0 ? 128 : 0)); lid[n] = b.id * 4 + i; n++;
     }
   }
+  return n;
+}
+function render() {
+  const n = packLobes();
   const th0 = tone(cur.hot), tc0 = tone(cur.cool);
   neonGlow(th0, tc0);
   const mergeK = clamp((absorb - 0.02) / 0.3, 0, 1), breathU = Math.min(1.4, breathLvl + notePulse * 0.6);
@@ -2331,7 +2336,7 @@ function frame(now) {
   const k = Math.min(1, rdt0 * colourRate);
   for (const key in tgt) for (let i = 0; i < 3; i++) cur[key][i] += (tgt[key][i] - cur[key][i]) * k;
   LW.tick(rdt0);
-  rdt = dt; step(dt); render();
+  rdt = dt; step(dt); if (arMode) arSend(); else render();
   if ((audioTick += rdt0) > 0.15) { audio.tick(audioTick); audioTick = 0; audio.breath(breathLvl); }
   requestAnimationFrame(frame);
 }
@@ -3970,9 +3975,12 @@ const PW = (() => {
   // debug builds: open the native Metal lamp with this exact look and these blobs, to compare
   window.__lullMetalDev = () => { $("#mtlGo").style.display = ""; $("#labGo").style.display = ""; };
   $("#arGo").addEventListener("click", async () => {   // the lamp in your room through the camera (ARKit, on-device)
+    closeSheet();
+    // the wax keeps moving in lamp view, inside this lamp's glass, while it's shown in the room
+    arPrevView = viewSel;
+    if (viewSel !== "lamp") { setView("lamp", true); await new Promise(r => setTimeout(r, 140)); }
     let pay = null;
     try { pay = await arPayload(); } catch (e) {}
-    closeSheet();
     nat("ar", pay || { waxHot: [...tone(cur.hot)], waxCool: [...tone(cur.cool)], liqTop: [...cur.liqTop], liqBot: [...cur.liqBot] });
   });
   $("#labGo").addEventListener("click", () => { location.href = "lab/index.html"; });   // test builds: the 3D wax / glass / room prototype
@@ -4640,7 +4648,7 @@ async function arPayload() {
       cols.push(n ? [R / n, G / n, B / n] : [128, 128, 128]);
     }
     // soften along the height: the finish's fine brush lines would otherwise turn into rings around the lamp
-    const sm = cols.map((_, i) => { const a = [0, 0, 0]; let n = 0; for (let j = Math.max(0, i - 3); j <= Math.min(cols.length - 1, i + 3); j++) { a[0] += cols[j][0]; a[1] += cols[j][1]; a[2] += cols[j][2]; n++; } return a.map(v => v / n); });
+    const sm = cols.map((_, i) => { const a = [0, 0, 0]; let n = 0; for (let j = Math.max(0, i - 8); j <= Math.min(cols.length - 1, i + 8); j++) { a[0] += cols[j][0]; a[1] += cols[j][1]; a[2] += cols[j][2]; n++; } return a.map(v => v / n); });
     cols.splice(0, cols.length, ...sm);
     const sc = document.createElement("canvas"); sc.width = 4; sc.height = cols.length;
     const sx = sc.getContext("2d");
@@ -4648,14 +4656,51 @@ async function arPayload() {
     return { rows, img: sc.toDataURL("image/png") };
   };
   const glass = { y0: +((L - gB) / L).toFixed(4), y1: +((L - gT) / L).toFixed(4), r: [] };
+  // the liquid as the lamp's shader colours it down the middle of the glass: its two colours, the bulb's glow, the wax's halo
+  const liq = [], hotC = tone(cur.hot), coolC = tone(cur.cool), bulbC = hotC.map((v, i) => v * 0.75 + [1, 0.85, 0.6][i] * 0.25);
+  const sh = (gB - gT) / L, bulbI = (0.06 + 0.62 * light) * (0.45 + 0.55 * dBulb), Hs = H / (lampGeo ? lampGeo.L : H * 0.8);
+  for (let i = 0; i <= 24; i++) {
+    const y = i / 24, db = Math.max(0.002, sh * (y + 0.06)), sm = y * y * (3 - 2 * y);
+    const bs = Math.exp(-db / (Hs * 0.2)), bw = Math.exp(-db / (Hs * 0.55));
+    liq.push([0, 1, 2].map(k => clamp(cur.liqBot[k] + (cur.liqTop[k] - cur.liqBot[k]) * sm + bulbC[k] * bulbI * (0.85 * bs + 0.3 * bw + 0.12 * Math.exp(-3 * y)) + (coolC[k] + hotC[k]) * 0.5 * 0.05 * ex.glow, 0, 1)));
+  }
   for (let i = 0; i <= 48; i++) glass.r.push(+(hwMax * profWith(F.prof, i / 48) / L).toFixed(4));
   return {
-    v: 2, cap: part(0, gT), base: part(gB, L), glass, mat: F.mat, capMat: F.capMat || F.mat,
+    v: 2, cap: part(0, gT), base: part(gB, L), glass, liq, mat: F.mat, capMat: F.capMat || F.mat,
     waxHot: [...tone(cur.hot)], waxCool: [...tone(cur.cool)], liqTop: [...cur.liqTop], liqBot: [...cur.liqBot],
     light, glow: ex.glow, metal: ex.metal, depth, wax3: wax3 ? 1 : 0, amount, speed: ex.speed, trans
   };
 }
 window.__arPayload = arPayload;   // (for checking in a browser)
+
+// While the lamp is shown in your room, this page keeps running the wax exactly as usual (every setting, in this
+// lamp's glass) and hands the app the lobes each frame instead of drawing them; touches in the room come back here.
+let arMode = false, arPrevView = null;
+window.__lullARMode = on => { arMode = !!on; };
+window.__lullAREnd = () => {
+  arMode = false;
+  if (arPrevView && arPrevView !== viewSel) setView(arPrevView);
+  arPrevView = null;
+};
+function arSend() {
+  if (!lampGeo) return;
+  const n = packLobes(), L = lampGeo.L, out = new Array(n * 5);
+  for (let i = 0; i < n; i++) {
+    const w = arr[i * 4 + 3], wv = w % 128, fade = 1 - Math.floor((wv - (wv % 2)) / 2) / 63;   // lobes of melting blobs shrink away
+    out[i * 5] = +((arr[i * 4] / S - lampGeo.cx) / L).toFixed(5);
+    out[i * 5 + 1] = +((lampGeo.bottom - (H - arr[i * 4 + 1] / S)) / L).toFixed(5);
+    out[i * 5 + 2] = +((arr[i * 4 + 2] / S) * Math.max(0, fade) / L).toFixed(5);
+    out[i * 5 + 3] = +(w - Math.floor(w)).toFixed(3);
+    out[i * 5 + 4] = lid[i] >> 2;
+  }
+  nat("arf", { b: out });
+}
+// a finger in the room, as a touch on this lamp (u across, v up, in lamp heights): stirs, and a tap splits a blob
+window.__lullARPointer = (type, u, v) => {
+  if (!lampGeo) return;
+  const x = lampGeo.cx + u * lampGeo.L, y = lampGeo.bottom - v * lampGeo.L;
+  canvas.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 91, pointerType: "touch", isPrimary: true, bubbles: true }));
+};
 
 // Design: Lamp, Room and Share
 {
