@@ -458,9 +458,9 @@
   #controls,#sheet,.topbtn{background:linear-gradient(165deg,rgba(255,255,255,.16),rgba(255,255,255,.03) 34%,rgba(255,255,255,.02) 66%,rgba(255,255,255,.07)),var(--glass);
     backdrop-filter:blur(26px) saturate(1.9) brightness(1.04);-webkit-backdrop-filter:blur(26px) saturate(1.9) brightness(1.04);
     border:1px solid var(--edge);box-shadow:inset 0 1px 0 rgba(255,255,255,.32),inset 0 -1px 1px rgba(255,255,255,.07),inset 1px 0 0 rgba(255,255,255,.08),0 14px 44px rgba(0,0,0,.38)}
+  body.metal #controls,body.metal #sheet,body.metal .topbtn{backdrop-filter:none !important;-webkit-backdrop-filter:none !important}
   body.metal #controls,body.metal #sheet:not(.peek),body.metal .topbtn{background:linear-gradient(165deg,rgba(255,255,255,.14),rgba(255,255,255,.02) 34%,rgba(255,255,255,.05)),radial-gradient(130% 70% at 50% 115%,color-mix(in srgb,var(--hot) 16%,transparent),transparent 70%),var(--glassM) !important}
-  #controls{padding:6px;gap:2px;border-radius:34px;transition:opacity .7s ease,transform .7s cubic-bezier(.2,1,.25,1),filter .7s ease}
-  #controls.hidden,#topbar.hidden{filter:blur(8px)}
+  #controls{padding:6px;gap:2px;border-radius:34px;transition:opacity .7s ease,transform .7s cubic-bezier(.2,1,.25,1)}
   #controls.hidden{transform:translateX(-50%) translateY(10px) scale(.96)}
   .ctl{position:relative;z-index:1;width:52px;transition:transform .35s cubic-bezier(.3,1.5,.5,1)}
   .ctl.on{background:transparent!important;box-shadow:none!important}
@@ -471,8 +471,8 @@
     transition:transform .5s cubic-bezier(.25,1.35,.4,1),width .5s cubic-bezier(.25,1.35,.4,1),opacity .3s ease}
   #tabBlob.on{opacity:1}
   #tabBlob.go{animation:blobGo .5s cubic-bezier(.3,.9,.3,1)}
-  @keyframes blobGo{0%{border-radius:26px}35%{border-radius:40% 60% 55% 45%/50% 50% 50% 50%;filter:blur(1px)}100%{border-radius:26px}}
-  #topbar{position:absolute;left:0;right:0;top:calc(env(safe-area-inset-top) + 8px);display:flex;justify-content:space-between;padding:0 14px;pointer-events:none;z-index:273;transition:opacity .7s ease,filter .7s ease}
+  @keyframes blobGo{0%{border-radius:26px}35%{border-radius:40% 60% 55% 45%/50% 50% 50% 50%}100%{border-radius:26px}}
+  #topbar{position:absolute;left:0;right:0;top:calc(env(safe-area-inset-top) + 8px);display:flex;justify-content:space-between;padding:0 14px;pointer-events:none;z-index:273;transition:opacity .7s ease}
   #topbar.hidden{opacity:0}
   #topbar.hidden .topbtn{pointer-events:none}
   .topbtn{pointer-events:auto;width:46px;height:46px;border-radius:23px;display:grid;place-items:center;padding:0;color:#fff;transition:transform .35s cubic-bezier(.3,1.5,.5,1),background .3s}
@@ -484,17 +484,17 @@
   .topbtn svg{transition:transform .6s cubic-bezier(.2,1,.3,1)}
   /* the panel: grows out of the button like a drop of glass, its contents come into focus */
   #sheet{transition:transform .56s cubic-bezier(.2,1.08,.3,1),opacity .3s ease,border-radius .45s cubic-bezier(.2,.8,.2,1),clip-path .45s cubic-bezier(.2,.8,.2,1)}
-  #sheet .card{transition:filter .45s ease,opacity .35s ease}
-  #sheet:not(.open) .card,#sheet.morph .card{filter:blur(10px);opacity:.25}
+  #sheet .card{transition:opacity .35s ease}
+  #sheet:not(.open) .card,#sheet.morph .card{opacity:.2}
   #sheet.fromtop{top:var(--st,70px);bottom:auto;transform-origin:var(--ox,30px) 0}
   #sheet.fromtop:not(.open){transform:translateY(-18px) scale(.16,.08)}
-  @keyframes rise{from{opacity:0;transform:translateY(12px) scale(.98);filter:blur(5px)}to{opacity:1;transform:none;filter:none}}
+  @keyframes rise{from{opacity:0;transform:translateY(12px) scale(.98)}to{opacity:1;transform:none}}
   /* Design: Lamp, Room, Share */
   .dtabs{grid-template-columns:repeat(3,1fr);margin-bottom:4px}
   html:not(.native) .dtabs{grid-template-columns:1fr 1fr}
   .dpane{display:none}
   .dpane.on{display:block;animation:paneIn .42s cubic-bezier(.16,1,.3,1)}
-  @keyframes paneIn{from{opacity:0;transform:translateY(8px);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}
+  @keyframes paneIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
   #sheet.peek .card > .dpanes,#sheet.peek .dpanes > .dpane.on{opacity:1 !important}
   #sheet.peek .dpane > *:not(.active){opacity:0 !important;transition:opacity .25s ease}
   .scenes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
@@ -826,10 +826,18 @@ const $ = s => document.querySelector(s);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 /* ---------- storage ---------- */
-const store = {
-  get(k, d) { try { const v = localStorage.getItem("lull." + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem("lull." + k, JSON.stringify(v)); } catch (e) {} }
-};
+// Settings are saved in a batch a moment after they change (a preset or a slider drag changes dozens at once),
+// so a tap never waits on storage; anything still pending is written when the app goes to the background.
+const store = (() => {
+  const pend = new Map(); let t = 0;
+  const flush = () => { clearTimeout(t); t = 0; for (const [k, v] of pend) { try { localStorage.setItem("lull." + k, v); } catch (e) {} } pend.clear(); };
+  addEventListener("pagehide", flush); document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
+  return {
+    get(k, d) { if (pend.has(k)) return JSON.parse(pend.get(k)); try { const v = localStorage.getItem("lull." + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { pend.set(k, JSON.stringify(v)); if (!t) t = setTimeout(flush, 600); },
+    flush
+  };
+})();
 
 /* ---------- themes ---------- */
 const THEMES = [
@@ -2298,7 +2306,6 @@ function applyRes() {
   S = (NATIVE ? Math.min(window.devicePixelRatio || 1, 3) * 0.85 : Math.min(window.devicePixelRatio || 1, 2) * 0.72) * resQ;
   canvas.width = Math.round(W * S); canvas.height = Math.round(H * S);
   gl.viewport(0, 0, canvas.width, canvas.height);
-  if (typeof sceneDirty !== "undefined") sceneDirty = true;
 }
 function frame(now) {
   if (window.__lullHold) { last = now; requestAnimationFrame(frame); return; }   // the Metal preview is drawing instead
@@ -4492,34 +4499,56 @@ const sceneTex = gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D, sceneTex);
 for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
 gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0]));
-let sceneSent = "";
-// called from render(): (re)paint the scene when the choice, the photo, the lamp's shape or the canvas size changed
+// called from render(). The scene is painted only when what it shows changes (scene, table, photo, the lamp's
+// place and size) - never because the lamp's render resolution adapted - at one fixed sharpness. The app's copy is
+// encoded asynchronously and sent outside the frame, so choosing a preset or a menu never stalls the lava.
+let sceneKey = "", glSceneKey = "", sceneSending = false;
 function sceneUpdate() {
   const on = !!lampGeo && sceneId !== "glow" && (sceneId !== "photo" || !!photo);
   sceneShown = on;
-  if (!on) { if (sceneSent !== "off" && metalOn) { nat("scene", { on: false }); sceneSent = "off"; } return; }
-  if (!sceneDirty) return;
-  sceneDirty = false;
-  const w = Math.max(64, canvas.width >> 1), h = Math.max(64, canvas.height >> 1), k = w / W;
-  if (!paintScene(w, h, sceneId, tableI, lampGeo.cx * k, (H - lampGeo.bottom) * k, lampGeo.L * k, lampGeo.hwMax * 1.25 * k, true)) return;
-  gl.bindTexture(gl.TEXTURE_2D, sceneTex);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, scv);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-  if (NATIVE) { nat("scene", { on: true, img: scv.toDataURL("image/jpeg", 0.9) }); sceneSent = "on"; }
+  if (!on) return;
+  const key = [sceneId, tableI, photo ? photo.k : 0, W, H, Math.round(lampGeo.cx), Math.round(lampGeo.bottom), Math.round(lampGeo.L), Math.round(lampGeo.hwMax)].join(":");
+  if (key === sceneKey && (metalOn || key === glSceneKey)) return;
+  const fresh = key !== sceneKey;
+  if (fresh) {
+    const f = Math.min(window.devicePixelRatio || 1, 2) * 0.5, w = Math.max(64, Math.round(W * f)), h = Math.max(64, Math.round(H * f)), k = w / W;
+    if (!paintScene(w, h, sceneId, tableI, lampGeo.cx * k, (H - lampGeo.bottom) * k, lampGeo.L * k, lampGeo.hwMax * 1.25 * k, true)) return;
+    sceneKey = key; glSceneKey = "";
+    if (NATIVE) sendScene(key);
+  }
+  if (!metalOn && glSceneKey !== sceneKey) {   // the page's own WebGL lamp only needs it while it's drawing
+    gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, scv);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    glSceneKey = sceneKey;
+  }
+}
+function sendScene(key) {
+  if (sceneSending) return;            // one at a time; a newer scene goes when this one has
+  sceneSending = true;
+  scv.toBlob(b => {
+    if (!b) { sceneSending = false; return; }
+    const fr = new FileReader();
+    fr.onload = () => { setTimeout(() => { if (key === sceneKey) nat("scene", { on: true, img: fr.result }); sceneSending = false; if (key !== sceneKey && sceneShown) sendScene(sceneKey); }, 0); };
+    fr.readAsDataURL(b);
+  }, "image/jpeg", 0.85);
 }
 // the lamp's cap and base mirrored in a glossy tabletop
 const lampRefl = $("#lampRefl");
-let reflKey = 0;   // bumped each time the lamp is redrawn
+let reflKey = 0, reflState = "";   // reflKey bumps each time the lamp is redrawn
 function reflSync() {
   const on = !!lampGeo && sceneShown && tableI > 0;
+  const st = on ? [reflKey, svgTf, tableI, lampGeo.bottom, lampGeo.L].join("|") : "off";
+  if (st === reflState) return;
+  reflState = st;
   lampRefl.style.display = on ? "" : "none";
   if (!on) return;
-  if (lampRefl.dataset.k !== reflKey) { svgCopy(lampRefl, "_r"); lampRefl.dataset.k = reflKey; }
+  if (lampRefl.dataset.k !== String(reflKey)) { svgCopy(lampRefl, "_r"); lampRefl.dataset.k = String(reflKey); }
   lampRefl.style.transform = `${svgTf} translate(0px,${(2 * lampGeo.bottom).toFixed(1)}px) scale(1,-1)`;
   lampRefl.style.opacity = [0, 0.22, 0.32, 0.14][tableI];
   const y = lampGeo.bottom, mk = `linear-gradient(to bottom, rgba(0,0,0,.9) ${y}px, transparent ${y + lampGeo.L * 0.16}px)`;
-  lampRefl.style.webkitMaskImage = mk; lampRefl.style.maskImage = mk;
+  if (lampRefl.style.maskImage !== mk) { lampRefl.style.webkitMaskImage = mk; lampRefl.style.maskImage = mk; }
 }
 // the Room pane: scene tiles (painted small), tables, your photo, reflections
 const sceneThumbs = {};
@@ -4528,6 +4557,7 @@ function sceneThumb(id) {
   if (sceneThumbs[key]) return sceneThumbs[key];
   if (id === "glow") return "";
   if (!paintScene(90, 150, id, tableI, 45, 34, 110, 18)) return "";
+  sceneKey = "";   // the shared canvas now holds a thumbnail: the room repaints on the next frame
   return (sceneThumbs[key] = scv.toDataURL("image/jpeg", 0.85));
 }
 function renderScenes() {
