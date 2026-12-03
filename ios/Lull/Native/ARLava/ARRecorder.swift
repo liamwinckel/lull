@@ -37,7 +37,12 @@ final class ARRecorder {
         arView?.renderCallbacks.postProcess = nil
         q.async { [self] in
             stopping = true
-            guard let w = writer, let i = input, let url, started else { DispatchQueue.main.async { done(false) }; return }
+            guard let w = writer, let i = input, let url, started else {
+                // let go before a single frame: nothing to keep
+                if let w = writer, w.status == .writing { w.cancelWriting() }
+                if let url { try? FileManager.default.removeItem(at: url) }
+                writer = nil; DispatchQueue.main.async { done(false) }; return
+            }
             i.markAsFinished()
             w.finishWriting {
                 guard w.status == .completed else { DispatchQueue.main.async { done(false) }; return }

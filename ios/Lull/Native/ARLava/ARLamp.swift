@@ -149,7 +149,7 @@ final class ARLampViewController: UIViewController {
 
     /// One frame of the lamp's wax: its lobes (across, up, radius in lamp heights; heat; blob id) → a 3D surface.
     func feed(_ b: [String: Any]) {
-        guard !feedBusy, let a = b["b"] as? [NSNumber], let c = core else { return }
+        guard !feedBusy, let a = b["b"] as? [NSNumber], let c = core else { js?("window.__lullARReady && window.__lullARReady()"); return }
         feedBusy = true
         let raw = a.map(\.floatValue), y0 = look.glassY0, y1 = look.glassY1, k = simK, gr = look.glassR
         simQ.async { [weak self] in
@@ -174,7 +174,7 @@ final class ARLampViewController: UIViewController {
             let nv = self.vbuf.withUnsafeMutableBufferPointer { vb in self.ibuf.withUnsafeMutableBufferPointer { ib in balls.withUnsafeBufferPointer { bb in
                 lava_mesh_balls(c, bb.baseAddress, Int32(n), vb.baseAddress, Int32(self.maxV), ib.baseAddress, Int32(self.maxI), &ni) } } }
             let v = Array(self.vbuf[0..<Int(nv) * 8]), ix = Array(self.ibuf[0..<Int(ni)])
-            DispatchQueue.main.async { self.upload(v, ix); self.blobs = placed; self.feedBusy = false }
+            DispatchQueue.main.async { self.upload(v, ix); self.blobs = placed; self.feedBusy = false; self.js?("window.__lullARReady && window.__lullARReady()") }   // ready for the next frame
         }
     }
 

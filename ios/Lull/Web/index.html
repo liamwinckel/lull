@@ -4675,8 +4675,9 @@ window.__arPayload = arPayload;   // (for checking in a browser)
 
 // While the lamp is shown in your room, this page keeps running the wax exactly as usual (every setting, in this
 // lamp's glass) and hands the app the lobes each frame instead of drawing them; touches in the room come back here.
-let arMode = false, arPrevView = null;
-window.__lullARMode = on => { arMode = !!on; };
+let arMode = false, arPrevView = null, arWait = false, arSentT = 0;
+window.__lullARMode = on => { arMode = !!on; arWait = false; };
+window.__lullARReady = () => { arWait = false; };   // the app has built the last frame: send the next
 window.__lullAREnd = () => {
   arMode = false;
   if (arPrevView && arPrevView !== viewSel) setView(arPrevView);
@@ -4684,6 +4685,9 @@ window.__lullAREnd = () => {
 };
 function arSend() {
   if (!lampGeo) return;
+  const now = performance.now();
+  if (arWait && now - arSentT < 250) return;   // one frame in flight at a time
+  arWait = true; arSentT = now;
   const n = packLobes(), L = lampGeo.L, out = new Array(n * 5);
   for (let i = 0; i < n; i++) {
     const w = arr[i * 4 + 3], wv = w % 128, fade = 1 - Math.floor((wv - (wv % 2)) / 2) / 63;   // lobes of melting blobs shrink away

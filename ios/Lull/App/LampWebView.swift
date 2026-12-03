@@ -204,7 +204,12 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
                 vc.onClose = { [weak self] in self?.run("window.__lullAREnd && window.__lullAREnd()") }
                 top.present(vc, animated: true) { [weak self] in self?.run("window.__lullARMode && window.__lullARMode(true)") }
             } else {
-                run("window.__lullToast && window.__lullToast('View in your room needs an iPhone with AR')")
+                run("window.__lullAREnd && window.__lullAREnd()")   // back to the view you were in
+                if #available(iOS 18.0, *) {
+                    run("window.__lullToast && window.__lullToast('View in your room needs an iPhone with AR')")
+                } else {
+                    run("window.__lullToast && window.__lullToast('View in your room needs iOS 18 or later')")
+                }
             }
 
         case "arf":
