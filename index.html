@@ -4539,8 +4539,8 @@ try { if ("serviceWorker" in navigator && location.protocol === "https:") naviga
 /* ---------- Design studio: scenes behind the lamp, tables, your photo, glass reflections; 3D wax ---------- */
 // The scene is painted once into a texture (wall + a tabletop in perspective under the lamp's base); the lamp's
 // shader then lights it each frame. The app's Metal lamp gets the same picture.
-const SCENES = [["glow", "Glow"], ["studio", "Studio"], ["plaster", "Plaster"], ["brick", "Brick"], ["night", "Night window"], ["velvet", "Velvet"], ["concrete", "Concrete"]];
-const SCENE_K = { studio: 0, plaster: 1, brick: 2, night: 3, velvet: 4, concrete: 5, photo: 6 };
+const SCENES = [["glow", "Glow"], ["studio", "Studio"], ["plaster", "Plaster"], ["brick", "Brick"], ["night", "Night window"], ["velvet", "Velvet"], ["concrete", "Concrete"], ["panel", "Wood panel"], ["retro", "Retro paper"]];
+const SCENE_K = { studio: 0, plaster: 1, brick: 2, night: 3, velvet: 4, concrete: 5, photo: 6, panel: 7, retro: 8 };
 let sceneId = store.get("scene", "glow"), tableI = store.get("table", 0), reflOn = store.get("refl", true);
 function tableOn() { try { return tableI > 0 && sceneId !== "glow"; } catch (e) { return false; } }   // (safe before the studio has loaded)
 let wax3 = store.get("wax3", false), dWax3 = wax3 ? 1 : 0, sceneDirty = true, sceneShown = false;
@@ -4570,6 +4570,18 @@ vec3 wall(vec2 p, vec2 fc){
     c=vec3(0.26,0.035,0.065)*(0.25+0.75*pow(f,1.6))*(0.85+0.3*noise(p*vec2(4.,140.)))+vec3(0.12,0.03,0.05)*pow(f,12.)*0.6; }
   else if(uKind<5.5){ float n=fbm(p*5.)*0.7+fbm(p*24.)*0.3; c=vec3(0.32,0.32,0.33)*(0.68+0.46*n); c*=1.-0.4*step(0.94,noise(p*150.));
     c*=1.-0.3*(1.-smoothstep(0.,0.006,abs(fract(p.y*2.1)-0.5)-0.494)); }
+  else if(uKind>6.5&&uKind<7.5){   // wood panelling: grooved walnut boards, the grain running up each one
+    float bw=0.115, bx=p.x/bw, id=floor(bx), fx=fract(bx), h=hash(vec2(id,3.1));
+    float g=p.x*30.+fbm(vec2(p.x*3.,p.y*0.6+h*9.))*5.+h*20.; float grain=sin(g)*0.5+0.5;
+    vec3 wd=mix(vec3(0.15,0.075,0.035),vec3(0.30,0.16,0.075),grain*0.55+fbm(vec2(p.x*40.,p.y*2.5))*0.45)*(0.8+0.35*h);
+    float groove=smoothstep(0.,0.018,fx)*smoothstep(1.,0.982,fx);
+    c=wd*(0.35+0.65*groove)*(0.92+0.12*noise(p*vec2(60.,4.))); c+=vec3(0.03,0.018,0.01)*smoothstep(0.03,0.0,abs(fx-0.025)); }
+  else if(uKind>7.5){   // 70s wallpaper: interlocking rings in mustard, rust and brown on cream, softly aged
+    vec2 q=p*7.; vec2 id=floor(q), f=fract(q)-0.5; float d=length(f), d2=length(fract(q+0.5)-0.5);
+    vec3 bg=vec3(0.46,0.38,0.26);
+    float r1=smoothstep(0.43,0.40,d)-smoothstep(0.30,0.27,d), r2=smoothstep(0.20,0.17,d), r3=smoothstep(0.43,0.40,d2)-smoothstep(0.34,0.31,d2);
+    c=bg; c=mix(c,vec3(0.55,0.36,0.08),r3*0.9); c=mix(c,vec3(0.42,0.16,0.06),r1); c=mix(c,vec3(0.22,0.12,0.06),r2);
+    c*=(0.8+0.28*fbm(p*4.))*(0.93+0.1*noise(p*180.)); c*=0.62; }
   else { vec2 uv=(vec2(fc.x/uRes.x,1.-fc.y/uRes.y)-0.5)*uPS+0.5; uv=1.-abs(mod(uv,2.)-1.);   // past the photo's edges: mirrored, never smeared
     c=pow(texture2D(uPhoto,uv).rgb,vec3(2.2))*1.6; }
   return c;
@@ -4833,16 +4845,18 @@ window.__lullARPointer = (type, u, v) => {
 // Design: Lamp, Room and Share
 {
   const tabs = $("#dTabs"), card = sheet.querySelector('.card[data-card="lamp"]');
-  let dSec = store.get("designSec", "lamp");
+  let dSec = "lamp";
   const show = d => {
     if (d === "share" && !NATIVE) d = "lamp";
-    dSec = d; store.set("designSec", d);
+    dSec = d;
     tabs.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.d === d));
     card.querySelectorAll(".dpane").forEach(p => p.classList.toggle("on", p.dataset.d === d));
     if (d === "room") renderScenes();
   };
   tabs.querySelectorAll("button").forEach(b => b.addEventListener("click", e => { e.stopPropagation(); if (b.dataset.d !== dSec) { haptic("light"); show(b.dataset.d); } }));
   show(dSec);
+  // Design always opens on Lamp
+  document.querySelector('.ctl[data-card="lamp"]').addEventListener("click", () => { if (dSec !== "lamp" && !sheetOpen) show("lamp"); }, true);
   card.querySelectorAll(".dpane").forEach(p => [...p.children].forEach((el, i) => el.style.setProperty("--i", i)));
 }
 
