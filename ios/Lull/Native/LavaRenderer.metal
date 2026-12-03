@@ -165,10 +165,11 @@ fragment float4 lavaFragment(LavaVOut in [[stage_in]], constant LavaU &U [[buffe
     // 3D wax: rounded, lit from the bulb below, light shining through where it's thin, glossy highlights
     float uWax3 = U.i.z;
     if (uWax3 > 0.001) {
-        float3 n3 = normalize(float3(dir * rho, sqrt(max(0., 1. - rho * rho)) + 0.02));
+        float rr = rho * mix(0.28, 1., uStyle);   // Depth: from gently rounded to fully domed
+        float3 n3 = normalize(float3(dir * rr, sqrt(max(0., 1. - rr * rr)) + 0.02));
         float3 Lb = normalize(float3(tbn * 0.9, 0.45));
         float w3 = clamp((dot(n3, Lb) + 0.75) / 1.75, 0., 1.);
-        float t3 = 0.12 + thick * 1.4;
+        float t3 = 0.12 + thick * mix(0.6, 1.6, uStyle);
         float3 tr = exp(-t3 * float3(2., 5., 10.));
         float3 body = waxc * (0.12 + 1.25 * att * lf * w3 * w3);
         float3 thru = bulbc * waxc * att * lf * 1.6 * tr;
@@ -176,7 +177,7 @@ fragment float4 lavaFragment(LavaVOut in [[stage_in]], constant LavaU &U [[buffe
         float3 Hk = normalize(normalize(float3(-0.5, 0.6, 0.75)) + float3(0., 0., 1.)); float nh = max(dot(n3, Hk), 0.);
         float fr = 0.04 + 0.96 * pow(max(1. - n3.z, 0.), 5.);
         float3 env3 = mix(uLiqTop * 2., bulbc * 0.4, smoothstep(-0.2, 0.8, -n3.y));
-        w3c += (pow(nh, 80.) * 0.8 + pow(nh, 10.) * 0.06) * float3(1., 0.95, 0.88) * (0.6 + 0.6 * uLight) + fr * env3 * 0.6;
+        w3c += ((pow(nh, 80.) * 0.8 + pow(nh, 10.) * 0.06) * float3(1., 0.95, 0.88) * (0.6 + 0.6 * uLight) + fr * env3 * 0.6) * (0.45 + 0.55 * uStyle);
         wax = mix(wax, w3c, uWax3); rp = mix(rp, p + n3.xy * Rd * 0.5, uWax3);
     }
     if (uMetal > 0.001) {

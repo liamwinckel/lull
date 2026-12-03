@@ -520,6 +520,30 @@
   html:not(.native) .links a.nativeonly{display:none}
   html.native .links a.nativeonly{display:block}
   .card[data-card=settings] #ver{margin-top:12px !important}
+
+  /* Design > Share: features, not fine print */
+  .feathead{margin:8px 2px 12px}.feathead b{display:block;font-size:17px;font-weight:650;letter-spacing:-.01em}.feathead small{font-size:11.5px;opacity:.6}
+  .xfeat{position:relative;display:grid;grid-template-columns:44px 1fr;column-gap:12px;align-items:start;width:100%;margin:0 0 10px;padding:14px;border-radius:20px;border:1px solid rgba(255,255,255,.14);color:#fff;text-align:left;overflow:hidden;box-sizing:border-box;
+    background:linear-gradient(150deg,rgba(255,255,255,.14),rgba(255,255,255,.02) 55%),radial-gradient(120% 90% at 0% 0%,color-mix(in srgb,var(--hot) 30%,transparent),transparent 65%),radial-gradient(100% 80% at 100% 100%,color-mix(in srgb,var(--cool) 24%,transparent),transparent 70%),rgba(255,255,255,.03);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 8px 24px rgba(0,0,0,.25);transition:transform .3s cubic-bezier(.3,1.5,.5,1)}
+  .xfeat::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 35%,rgba(255,255,255,.13) 50%,transparent 65%);transform:translateX(-130%);animation:sheen 6s ease-in-out infinite;pointer-events:none}
+  .xfeat:nth-of-type(2)::after{animation-delay:1.2s}.xfeat.still::after{animation-delay:2.4s}
+  @keyframes sheen{0%,72%{transform:translateX(-130%)}100%{transform:translateX(130%)}}
+  button.xfeat:active{transform:scale(.97)}
+  .fic{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:linear-gradient(140deg,var(--hot),var(--cool));box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 6px 18px color-mix(in srgb,var(--hot) 40%,transparent)}
+  .fic svg{width:24px;height:24px;stroke:#1a0a06;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .ftx{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+  .ftx b{font-size:15px;font-weight:650}.ftx small{font-size:12px;line-height:1.38;opacity:.74}
+  .fgo{grid-column:2;justify-self:start;margin-top:10px;font-style:normal;font-size:12px;font-weight:700;padding:8px 13px;border-radius:14px;background:rgba(255,255,255,.92);color:#140a06}
+  .xfeat .pro{display:none;font-style:normal;font-size:9px;font-weight:700;letter-spacing:.06em;padding:2px 5px;border-radius:6px;background:var(--hot);color:#140808;vertical-align:2px;margin-left:6px}
+  .nopro .xfeat .pro{display:inline}
+  .fstate{display:inline-block;margin-left:2px;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:8px;background:rgba(255,255,255,.12);opacity:1}
+  .fstate.on{background:var(--hot);color:#140808}
+  .fbtns{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+  .fbtns button{border:none;border-radius:12px;padding:8px 12px;font-size:12px;font-weight:650;color:#140a06;background:rgba(255,255,255,.92)}
+  .fbtns button + button{background:rgba(255,255,255,.14);color:#fff}
+  .xfeat button:disabled,.xfeat:disabled{opacity:.55}
+  .devb button{margin:2px 4px 0 0;font-size:11px;padding:6px 9px;border-radius:10px;border:none;background:rgba(255,255,255,.08);color:#fff}
 </style>
 </head>
 <body>
@@ -627,12 +651,17 @@
       <div class="hint" style="margin:8px 0 0;font-size:11px;opacity:.5">Scenes and tables show in lamp view.</div>
     </div>
     <div class="dpane" data-d="share">
-        <button class="bigbtn" id="arGo"><b>View in your room</b><small>place the lamp on a real table through the camera</small></button>
-        <div class="prem" id="lockArt" style="display:none">
-          <div class="row"><span>Lock Screen lava</span><b id="laState">Wallpaper</b></div>
-          <div class="hint" style="margin:0 0 8px;font-size:11.5px;opacity:.6">Saves your look to Photos as a Live Photo, in the motion you choose. Set it as your wallpaper and it plays each time you wake your phone.</div>
-          <div class="premb"><button id="laWall">Live wallpaper</button><button id="laGo">Show while playing</button><button id="laRefresh">Film my current look</button><button id="mtlGo" style="display:none">Metal preview (dev)</button><button id="labGo" style="display:none">Lull Lab (dev)</button></div>
-        </div>
+      <div class="feathead"><b>Take your lava further</b><small>into your room and onto your Lock Screen</small></div>
+      <button class="xfeat" id="arGo"><span class="fic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 7.3v9.4L12 21l7.5-4.3V7.3z"/><path d="M4.5 7.3 12 11.6l7.5-4.3M12 11.6V21"/></svg></span>
+        <span class="ftx"><b>View in your room</b><small>Place your lamp on a real table through the camera, then walk around it.</small></span><em class="fgo">Open</em></button>
+      <div id="lockArt" style="display:none">
+        <button class="xfeat" id="laWall"><span class="fic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/><circle cx="12" cy="14.5" r="2.4"/><circle cx="10.3" cy="9.2" r="1.3"/></svg></span>
+          <span class="ftx"><b>Live wallpaper<i class="pro">PRO</i></b><small>Your lava, moving on your Lock Screen every time you wake your phone.</small></span><em class="fgo">Create</em></button>
+        <div class="xfeat still"><span class="fic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6.2l10-2.2v12"/><circle cx="6.6" cy="18" r="2.4"/><circle cx="16.6" cy="16" r="2.4"/></svg></span>
+          <span class="ftx"><b>Lock Screen lava<i class="pro">PRO</i></b><small>While Lull plays, your lava fills the Lock Screen. <span class="fstate" id="laState">Off</span></small>
+          <span class="fbtns"><button id="laGo">Show while playing</button><button id="laRefresh">Film my current look</button></span></span></div>
+        <div class="devb"><button id="mtlGo" style="display:none">Metal preview (dev)</button><button id="labGo" style="display:none">Lull Lab (dev)</button></div>
+      </div>
     </div>
     </div>
   </section>
@@ -991,10 +1020,11 @@ void main(){
   wax=mix(waxS,wax,uStyle); rp=mix(rpS,rp,uStyle);
   // 3D wax: rounded, lit from the bulb below, light shining through where it's thin, glossy highlights
   if(uWax3>0.001){
-    vec3 n3=normalize(vec3(dir*rho,sqrt(max(0.,1.-rho*rho))+0.02));
+    float rr=rho*mix(0.28,1.,uStyle);   // Depth: from gently rounded to fully domed
+    vec3 n3=normalize(vec3(dir*rr,sqrt(max(0.,1.-rr*rr))+0.02));
     vec3 Lb=normalize(vec3(tbn*0.9,0.45));
     float w3=clamp((dot(n3,Lb)+0.75)/1.75,0.,1.);
-    float t3=0.12+thick*1.4;
+    float t3=0.12+thick*mix(0.6,1.6,uStyle);
     vec3 tr=exp(-t3*vec3(2.,5.,10.));
     vec3 body=waxc*(0.12+1.25*att*lf*w3*w3);
     vec3 thru=bulbc*waxc*att*lf*1.6*tr;
@@ -1002,7 +1032,7 @@ void main(){
     vec3 Hk=normalize(normalize(vec3(-0.5,0.6,0.75))+vec3(0.,0.,1.)); float nh=max(dot(n3,Hk),0.);
     float fr=0.04+0.96*pow(max(1.-n3.z,0.),5.);
     vec3 env3=mix(uLiqTop*2.,bulbc*0.4,smoothstep(-0.2,0.8,-n3.y));
-    w3c+=(pow(nh,80.)*0.8+pow(nh,10.)*0.06)*vec3(1.,0.95,0.88)*(0.6+0.6*uLight)+fr*env3*0.6;
+    w3c+=((pow(nh,80.)*0.8+pow(nh,10.)*0.06)*vec3(1.,0.95,0.88)*(0.6+0.6*uLight)+fr*env3*0.6)*(0.45+0.55*uStyle);
     wax=mix(wax,w3c,uWax3); rp=mix(rp,p+n3.xy*Rd*0.5,uWax3);
   }
   // metallic: the wax turns to liquid mercury, a mirror that reflects the room, the glowing liquid and the bulb
@@ -1450,7 +1480,7 @@ function drawLamp() {
   svg.style.display = lampGeo ? "" : "none";
   if (!lampGeo) { svg.innerHTML = ""; return; }
   svg.innerHTML = frameSVG(curFrame(), lampGeo, { hot: themeById(themeId).hot, live: true });
-  neonKey = ""; if (typeof sceneDirty !== "undefined") sceneDirty = true;
+  neonKey = ""; if (typeof sceneDirty !== "undefined") { sceneDirty = true; reflKey++; }
 }
 let framesKey = "";
 function renderFrames() {
@@ -2063,14 +2093,21 @@ let lampPreview = false, viewTemp = false;
 // (the app's Metal lamp keeps its own copy; the page copies its WebGL canvas on the next frame).
 const snapCv = $("#snap"), snapCx = snapCv.getContext("2d"), lampOld = $("#lampOld");
 let snapThen = null;
+// a copy of the lamp's cap and base with its own gradient names (shared names made the new lamp borrow the old one's finish)
+function svgCopy(dst, sfx) {
+  dst.setAttribute("viewBox", svg.getAttribute("viewBox") || "");
+  dst.innerHTML = svg.innerHTML.replace(/id="([^"]+)"/g, `id="$1${sfx}"`).replace(/url\(#([^)]+)\)/g, `url(#$1${sfx})`).replace(/href="#([^"]+)"/g, `href="#$1${sfx}"`);
+}
+let oldClear = 0;
 function dissolveTo(fn) {
-  lampOld.setAttribute("viewBox", svg.getAttribute("viewBox") || ""); lampOld.innerHTML = svg.innerHTML;
+  clearTimeout(oldClear); svgCopy(lampOld, "_o");
   lampOld.style.display = svg.style.display; lampOld.style.transform = svg.style.transform;
   for (const [e, o] of [[lampOld, "1"], [svg, "0"]]) { e.style.transition = "none"; e.style.opacity = o; }
   const go = () => {
     fn();
     requestAnimationFrame(() => requestAnimationFrame(() => {
       lampOld.style.transition = "opacity .5s ease"; lampOld.style.opacity = "0";
+      oldClear = setTimeout(() => { lampOld.innerHTML = ""; }, 650);
       svg.style.transition = "opacity .55s ease"; svg.style.opacity = "1";
       snapCv.style.transition = "opacity .55s ease"; snapCv.style.opacity = "0";
     }));
@@ -3886,7 +3923,7 @@ const PW = (() => {
   let la = { supported: false, on: false, recording: false, ready: false }, secT = null, wallBusy = false;
   function paint() {
     row.style.display = "";
-    st.textContent = la.recording || wallBusy ? "Filming…" : la.on ? (la.ready ? "Playing art on" : "Getting ready") : "Wallpaper";
+    st.textContent = la.recording || wallBusy ? "Filming…" : la.on ? (la.ready ? "On" : "Getting ready") : "Off"; st.classList.toggle("on", !!la.on);
     go.style.display = la.supported ? "" : "none";
     go.textContent = la.on ? "Stop while playing" : "Show while playing";
     ref.style.display = la.supported && la.on && !la.recording ? "" : "none";
@@ -4465,11 +4502,12 @@ function sceneUpdate() {
 }
 // the lamp's cap and base mirrored in a glossy tabletop
 const lampRefl = $("#lampRefl");
+let reflKey = 0;   // bumped each time the lamp is redrawn
 function reflSync() {
   const on = !!lampGeo && sceneShown && tableI > 0;
   lampRefl.style.display = on ? "" : "none";
   if (!on) return;
-  if (lampRefl.dataset.k !== svg.innerHTML.length + ":" + W + ":" + H) { lampRefl.setAttribute("viewBox", svg.getAttribute("viewBox")); lampRefl.innerHTML = svg.innerHTML; lampRefl.dataset.k = svg.innerHTML.length + ":" + W + ":" + H; }
+  if (lampRefl.dataset.k !== reflKey) { svgCopy(lampRefl, "_r"); lampRefl.dataset.k = reflKey; }
   lampRefl.style.transform = `${svgTf} translate(0px,${(2 * lampGeo.bottom).toFixed(1)}px) scale(1,-1)`;
   lampRefl.style.opacity = [0, 0.22, 0.32, 0.14][tableI];
   const y = lampGeo.bottom, mk = `linear-gradient(to bottom, rgba(0,0,0,.9) ${y}px, transparent ${y + lampGeo.L * 0.16}px)`;
