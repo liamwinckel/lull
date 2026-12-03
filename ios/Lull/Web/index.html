@@ -2170,8 +2170,11 @@ function nfRaster(k) {
 function nfSync() {
   if (!nfWanted()) { if (nfShown || nfKey) { nfKey = ""; nfSet(false); clearTimeout(nfTimer); nat("frameTex", { off: true }); } return; }
   const k = nfKeyNow(); if (k === nfKey) return;
-  if (nfShown) { nfSet(false); nat("frameTex", { off: true }); }   // changing: the page shows it right away...
-  nfKey = k; clearTimeout(nfTimer); nfTimer = setTimeout(() => nfRaster(k), 300);   // ...and hands it back once it settles
+  nfKey = k; clearTimeout(nfTimer);
+  // Metal is drawing it: keep it there and swap in the new picture as soon as it's made (~45 ms). Never hand it
+  // back to the page mid-change: that swap is what made switching presets jump about.
+  if (nfShown) { nfRaster(k); return; }
+  nfTimer = setTimeout(() => nfRaster(k), 300);   // the page is drawing it: hand it to Metal once it settles
 }
 function dissolveTo(fn) {
   const rfl = document.getElementById("lampRefl");   // (looked up here: the reflection's code is set up further down)
