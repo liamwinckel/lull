@@ -3234,13 +3234,30 @@ function lampTo(tx, ty, sc) {
   const now = performance.now(), c = lampAt(now);
   if (Math.abs(c[0] - tx) + Math.abs(c[1] - ty) + Math.abs(c[2] - sc) < 0.01 && lv.b[2] === sc) return;
   lv.a = c; lv.b = [tx, ty, sc]; lv.t0 = now;
+  if (metalOn) {
+    // In the app the cap and base glide as one compositor animation (iOS runs it on its own, smoothly), and the app
+    // plays the very same curve for the lava from this one message, so the two move as one.
+    // (both start 50 ms on, so the compositor has the animation in hand before anything moves: no catch-up jump)
+    const a = tfOf(c, true), b = tfOf(lv.b, true), opt = { duration: lv.dur, delay: GLIDE_LEAD, fill: "backwards", easing: "cubic-bezier(0.16,1,0.3,1)" };
+    lv.t0 = now + GLIDE_LEAD;
+    svgTf = tfOf(lv.b); svg.style.transform = svgTf;
+    try { if (svgAnim) svgAnim.cancel(); svgAnim = svg.animate([{ transform: a }, { transform: b }], opt); } catch (e) { svgAnim = null; }
+    const rf = document.getElementById("lampRefl");
+    if (rf && rf.style.display !== "none" && lampGeo) {
+      const m = ` translate(0px,${(2 * lampGeo.bottom).toFixed(1)}px) scale(1,-1)`;
+      try { if (reflAnim) reflAnim.cancel(); reflAnim = rf.animate([{ transform: a + m }, { transform: b + m }], opt); } catch (e) { reflAnim = null; }
+    }
+    nat("glide", { a: glideU(c), b: glideU(lv.b), dur: lv.dur / 1000, delay: GLIDE_LEAD / 1000 });
+  }
 }
-let svgTf = "", metalLag = null;
-// the app reports how far behind the page's clock its lava picture is; the cap and base wait the same
-window.__lullLag = ms => { if (ms > 0 && ms < 200) metalLag = metalLag === null ? ms : metalLag + (ms - metalLag) * 0.3; };
-function placeLamp(now) {   // each frame: where the cap and base sit, matched to the moment of the lava on screen
-  const v = lampAt(metalOn ? now - (metalLag !== null ? metalLag : Math.min(60, dtS * 2000 + 4)) : now);
-  const tf = v[2] === 1 && !v[0] && !v[1] ? "" : `translate(${v[0].toFixed(2)}px,${v[1].toFixed(2)}px) scale(${v[2].toFixed(5)})`;
+let svgTf = "", svgAnim = null, reflAnim = null;
+const GLIDE_LEAD = 50;
+const tfOf = (v, full) => !full && v[2] === 1 && !v[0] && !v[1] ? "" : `translate(${v[0].toFixed(2)}px,${v[1].toFixed(2)}px) scale(${v[2].toFixed(5)})`;
+const glideU = v => [v[0] * S, (H * (1 - v[2]) - v[1]) * S, v[2]];   // the glide as the lava shader takes it (canvas pixels, y up)
+function placeLamp(now) {   // each frame: where the cap and base sit
+  if (metalOn && svgAnim && svgAnim.playState === "running") return;   // the compositor is gliding them
+  const v = lampAt(now);
+  const tf = tfOf(v);
   if (tf !== svgTf) { svgTf = tf; svg.style.transform = tf; }
   if (!metalOn && lampGeo) {
     const rg = $("#roomGlow").style;

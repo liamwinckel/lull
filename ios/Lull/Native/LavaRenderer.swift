@@ -158,7 +158,28 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
     /// The page is about to swap views or lamps: keep what's on screen now and melt it into what comes next.
     /// runs JavaScript in the page (set by the web view): keeps the page's cap and base in step with what's drawn here
     var js: ((String) -> Void)?
-    private var lagSentT = 0.0, lagAcc = 0.0, lagN = 0
+    // The lamp gliding aside (beside Design and Presets): the page starts the cap and base on a compositor animation
+    // and sends the same move here once; we play it on our own clock, on the same curve, so the lava keeps pace.
+    private var glA = SIMD3<Float>(0, 0, 1), glB = SIMD3<Float>(0, 0, 1), glT0 = 0.0, glDur = 0.0
+    func glide(_ b: [String: Any]) {
+        func v3(_ k: String) -> SIMD3<Float>? { guard let a = b[k] as? [NSNumber], a.count >= 3 else { return nil }; return SIMD3(a[0].floatValue, a[1].floatValue, a[2].floatValue) }
+        guard let a = v3("a"), let e = v3("b") else { return }
+        glA = a; glB = e; glT0 = CACurrentMediaTime() + ((b["delay"] as? NSNumber)?.doubleValue ?? 0); glDur = max(0.05, (b["dur"] as? NSNumber)?.doubleValue ?? 0.62)
+        if let v = view, v.isPaused, !v.isHidden, !frames.isEmpty { v.isPaused = false }
+    }
+    /// CSS cubic-bezier(0.16, 1, 0.3, 1), exactly as the page's animation runs it
+    private func glideEase(_ x: Double) -> Double {
+        if x <= 0 { return 0 }; if x >= 1 { return 1 }
+        let x1 = 0.16, y1 = 1.0, x2 = 0.3, y2 = 1.0
+        let cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx, cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by
+        var t = x
+        for _ in 0..<8 {
+            let e = ((ax * t + bx) * t + cx) * t - x, d = (3 * ax * t + 2 * bx) * t + cx
+            if abs(e) < 1e-6 || abs(d) < 1e-6 { break }; t -= e / d
+        }
+        t = min(max(t, 0), 1)
+        return ((ay * t + by) * t + cy) * t
+    }
 
     /// a dissolve waiting for its new room: the old picture holds until the room arrives, then all of it melts at once
     private var freezeHold = false, holdDeadline = 0.0
@@ -221,14 +242,6 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
             playT = pt
         } else { playT = target }
         let showT = playT!
-        // How far behind the page's clock this picture is (the page holds its cap and base back by the same amount,
-        // so frame and lava always move together): buffered lead + time since the newest frame + one refresh to the glass.
-        let refresh = 1.0 / Double(max(view.preferredFramesPerSecond, 30))
-        lagAcc += (newest.t - showT) + (now - lastArrival) + refresh; lagN += 1
-        if now - lagSentT > 0.25, lagN > 0 {
-            js?(String(format: "window.__lullLag && window.__lullLag(%.1f)", lagAcc / Double(lagN) * 1000))
-            lagSentT = now; lagAcc = 0; lagN = 0
-        }
         var a = newest, bF = newest, k: Float = 1
         if let i = frames.lastIndex(where: { $0.t <= showT }) {
             a = frames[i]; bF = a; k = 1
@@ -270,6 +283,12 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         u[0] *= s; u[1] *= s
         u[16] *= s; u[17] *= s                                   // bulb
         u[20] *= s; u[21] *= s; u[22] *= s; u[23] *= s           // glass
+        // the glide on our own clock
+        if glDur > 0, now - glT0 < glDur + 0.05, now > glT0 - 0.5 {
+            let k = Float(glideEase((now - glT0) / glDur))   // (measured: this lands on the same refresh as the page's frame)
+            let g = glA + (glB - glA) * k
+            u[52] = g.x; u[53] = g.y; u[54] = g.z
+        }
         u[52] *= s; u[53] *= s                                   // glide
         for i in blobs.indices { blobs[i].x *= s; blobs[i].y *= s; blobs[i].z *= s }
         for i in bubbles.indices { bubbles[i].x *= s; bubbles[i].y *= s; bubbles[i].z *= s }
