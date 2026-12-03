@@ -207,6 +207,7 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
                 var top = root; while let p = top.presentedViewController { top = p }
                 let vc = ARLampViewController(payload: b, preview: !ARWorldTrackingConfiguration.isSupported)
                 vc.modalPresentationStyle = .overFullScreen   // keeps the page live underneath: it runs the wax for the room
+                vc.modalTransitionStyle = .crossDissolve       // the room melts in and out, like everything else
                 vc.js = { [weak self] s in self?.run(s) }
                 vc.onClose = { [weak self] in self?.run("window.__lullAREnd && window.__lullAREnd()") }
                 top.present(vc, animated: true) { [weak self] in self?.run("window.__lullARMode && window.__lullARMode(true)") }

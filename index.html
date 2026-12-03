@@ -337,7 +337,7 @@
   .hint{font-size:12px;line-height:1.7;opacity:.5;text-align:center;margin:22px 0 6px}
   .done{display:block;width:100%;margin-top:12px;padding:14px;border-radius:14px;border:none;background:rgba(255,255,255,.12);font-size:15px}
 
-  #start{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
+  #start{will-change:opacity;position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
     background:rgba(0,0,0,.28);transition:opacity 1.4s ease;text-align:center;padding:24px}
   #start.gone{opacity:0;pointer-events:none}
   #start .mark{width:74px;height:92px;filter:drop-shadow(0 6px 24px rgba(255,110,40,.45));margin-bottom:-2px}
@@ -2231,17 +2231,18 @@ function dissolveTo(fn) {
     nat("dissolve", { wait });
   } else snapThen = go;
 }
-function setView(v, temp) {
+function setView(v, temp, instant) {
   if (!temp) lampPreview = false;
   viewTemp = !!temp;
   if (v === viewSel) return;
   viewSel = v; if (!temp) store.set("view", v);
-  dissolveTo(() => {
+  const fn = () => {
     const ot = { ...tank }, oScale = u * avgR(), oLamp = lampGeo;
     view = viewSel;
     computeTank(); remap(ot, oScale, oLamp, lampFrame); drawLamp(); lampFrame = frameId;
     frameView();
-  });
+  };
+  if (instant) fn(); else dissolveTo(fn);   // (instant: while something covers the screen, e.g. coming back from the room view)
   syncUI();
 }
 
@@ -2271,7 +2272,7 @@ window.__lullMetalReady = () => { METAL_OK = true; document.querySelectorAll(".m
 // picker is open, which also has WebGL warmed up for the take), under the paywall, or if turned off
 function metalSync() {
   const want = METAL_OK && metalPref && !document.documentElement.classList.contains("capturing")
-    && !pwEl.classList.contains("show") && !lwEl.classList.contains("show") && startEl.classList.contains("gone");
+    && !pwEl.classList.contains("show") && !lwEl.classList.contains("show");   // (already on under the start screen: tapping in is just that screen melting away, no change of renderer)
   if (want !== metalOn) { metalOn = want; document.body.classList.toggle("metal", want); nat("metalOn", { on: want }); stripT = 0; if (want) mVis = canvas.classList.contains("fade") ? 0 : 1; }
   return metalOn;
 }
@@ -4518,7 +4519,8 @@ $("#start").addEventListener("click", () => {
   $("#start").classList.add("gone");
   audio.init(); if (soundOn) audio.resume(); audio.level();
   if (motionOn) listenMotion();
-  keepAwake(); wake(); heal();
+  // (just a size check: heal() rebuilds the whole page, which cut the start screen's melt short and made it flicker)
+  keepAwake(); wake(); resize();
   if (breathPhase >= 0) showCue(PHASE_LABEL[breathPhase]);
   PW.maybeWelcome();
 });
@@ -4816,7 +4818,7 @@ window.__lullARMode = on => { arMode = !!on; arWait = false; };
 window.__lullARReady = () => { arWait = false; };   // the app has built the last frame: send the next
 window.__lullAREnd = () => {
   arMode = false;
-  if (arPrevView && arPrevView !== viewSel) setView(arPrevView);
+  if (arPrevView && arPrevView !== viewSel) setView(arPrevView, false, true);   // the camera view is still over it: no melt needed
   arPrevView = null;
 };
 function arSend() {

@@ -632,7 +632,12 @@ final class ARLampViewController: UIViewController {
     @objc private func closeTap() {
         ARLampViewController.current = nil; roomSub?.cancel(); roomSub = nil
         if recorder.isRecording { finishRecording() }
-        dismiss(animated: true) { [onClose] in onClose?() }
+        // put the lamp back as it was underneath first (its view, drawing again), then melt the room away over it
+        js?("window.__lullAREnd && window.__lullAREnd()")
+        view.isUserInteractionEnabled = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            self?.dismiss(animated: true) { [onClose = self?.onClose] in onClose?() }
+        }
     }
 
     /// hold the shutter to film the lamp in your room; let go to save it
