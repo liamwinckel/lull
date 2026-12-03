@@ -85,7 +85,7 @@ final class ARLampViewController: UIViewController {
     private let resetBtn = UIButton(type: .system)
     private var warm: AnchorEntity?               // the lamp drawn tiny out of sight at first, so placing it doesn't stall
     private var moving = false
-    private var grab: SIMD3<Float> = .zero        // where the finger holds the lamp, from its foot
+    private var grab: CGPoint = .zero             // the lamp's foot on screen, from the finger
     private var lastStir: SIMD2<Float>?
 
     // simulation
@@ -473,26 +473,29 @@ final class ARLampViewController: UIViewController {
     private func applySize() { lampRoot.scale = SIMD3(repeating: sizeSlider.value) }
     @objc private func sizeChanged() { if warm == nil { applySize() } }
 
-    /// Move mode: drag anywhere and the lamp slides with your finger across the table it stands on
+    /// Move mode: drag anywhere and the lamp's foot follows your finger on screen, sliding along the table it stands on.
+    /// (Following the foot's place on screen keeps it steady: it can't fly off towards the horizon.)
     private func slide(_ g: UIPanGestureRecognizer) {
         guard let a = anchor, !preview else { return }
         let pt = g.location(in: arView)
         switch g.state {
         case .began:
-            guard let h = onTable(pt, a) else { return }
-            grab = a.position(relativeTo: nil) - h; moving = true
+            guard let foot = arView.project(a.position(relativeTo: nil)) else { return }
+            grab = CGPoint(x: foot.x - pt.x, y: foot.y - pt.y); moving = true
         case .changed:
-            // stays level on its own tabletop: never sinks into it or jumps to the floor
-            guard moving, let h = onTable(pt, a) else { return }
-            let y = a.position(relativeTo: nil).y, p = h + grab
-            a.setPosition([p.x, y, p.z], relativeTo: nil)
+            guard moving, let h = onTable(CGPoint(x: pt.x + grab.x, y: pt.y + grab.y), a) else { return }
+            let cam = arView.cameraTransform.translation, d = SIMD2(h.x - cam.x, h.z - cam.z), dl = simd_length(d)
+            guard dl > 0.15 else { return }
+            let k = min(1, 3 / dl)                                  // no further than 3 m away
+            let y = a.position(relativeTo: nil).y
+            a.setPosition([cam.x + d.x * k, y, cam.z + d.y * k], relativeTo: nil)
         default: moving = false
         }
     }
 
     /// where the finger's line of sight meets the level the lamp stands on
     private func onTable(_ pt: CGPoint, _ a: Entity) -> SIMD3<Float>? {
-        guard let r = arView.ray(through: pt), r.direction.y < -0.02 else { return nil }
+        guard let r = arView.ray(through: pt), r.direction.y < -0.05 else { return nil }
         let y = a.position(relativeTo: nil).y, t = (y - r.origin.y) / r.direction.y
         guard t > 0, t < 6 else { return nil }
         return r.origin + r.direction * t
