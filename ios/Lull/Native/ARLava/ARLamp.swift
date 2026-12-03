@@ -81,6 +81,10 @@ final class ARLampViewController: UIViewController {
     private var stirMode = false
     private var moveGestures: [EntityGestureRecognizer] = []
     private let modeBtn = UIButton(type: .system)
+    private let sizeSlider = UISlider()
+    private let resetBtn = UIButton(type: .system)
+    private var warm: AnchorEntity?               // the lamp drawn tiny out of sight at first, so placing it doesn't stall
+    private var moving = false
     private var lastStir: SIMD2<Float>?
 
     // simulation
@@ -110,7 +114,7 @@ final class ARLampViewController: UIViewController {
             let cam = PerspectiveCamera(); cam.camera.fieldOfViewInDegrees = 40
             cam.look(at: [0, 0.2, 0], from: [0, 0.32, 0.9], relativeTo: nil); a.addChild(cam)
             let key = DirectionalLight(); key.light.intensity = 600; key.look(at: .zero, from: [-0.5, 1, 1], relativeTo: nil); a.addChild(key)
-            moveGestures = arView.installGestures([.rotation, .scale], for: lampRoot)
+            moveGestures = arView.installGestures([.rotation], for: lampRoot)
             arView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap(_:))))
             setHint("Preview without camera (this device can't do AR)")
             startSim(); return
@@ -174,12 +178,16 @@ final class ARLampViewController: UIViewController {
             cfg.sceneReconstruction = .mesh                     // LiDAR: real things can pass in front of the lamp
             arView.environment.sceneUnderstanding.options.insert(.occlusion)
         }
-        if ARWorldTrackingConfiguration.supportsFrameSemantics(.personSegmentationWithDepth) {
-            cfg.frameSemantics.insert(.personSegmentationWithDepth)   // so do hands and people
-        }
         arView.session.run(cfg)
+        // draw the lamp once, tiny and out of view, while you look for a table: the GPU gets all its shaders ready,
+        // so the moment you place it there's no stall
+        if anchor == nil {
+            let w = AnchorEntity(.camera); lampRoot.position = [0, 0, -1.5]; lampRoot.scale = SIMD3(repeating: 0.002)
+            w.addChild(lampRoot); arView.scene.addAnchor(w); warm = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.endWarm() }
+        }
         roomSub = arView.scene.subscribe(to: SceneEvents.Update.self) { [weak self] _ in   // the room behind the liquid, each frame
-            guard let self, let room = self.room, let f = self.arView.session.currentFrame else { return }
+            guard let self, self.anchor != nil, let room = self.room, let f = self.arView.session.currentFrame else { return }
             room.update(f, viewport: self.arView.bounds.size, orientation: self.view.window?.windowScene?.interfaceOrientation ?? .portrait)
         }
     }
@@ -449,7 +457,46 @@ final class ARLampViewController: UIViewController {
         moveGestures.forEach { $0.isEnabled = !stirMode }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         syncMode()
-        setHint(stirMode ? "Drag through the lamp to stir the wax" : "Drag to move · twist to turn · pinch to resize")
+        setHint(stirMode ? "Drag through the lamp to stir the wax" : placedHint)
+    }
+    private var placedHint: String { "Hold the lamp to move it · twist to turn · tap a blob to split it" }
+
+    private func endWarm() {
+        guard let w = warm else { return }
+        warm = nil; lampRoot.removeFromParent(); arView.scene.removeAnchor(w)
+        lampRoot.position = .zero; applySize()
+    }
+    private func applySize() { lampRoot.scale = SIMD3(repeating: sizeSlider.value) }
+    @objc private func sizeChanged() { if warm == nil { applySize() } }
+
+    /// hold the lamp, then slide it across the table
+    @objc private func hold(_ g: UILongPressGestureRecognizer) {
+        guard let a = anchor, !stirMode, !preview else { return }
+        let pt = g.location(in: arView)
+        switch g.state {
+        case .began:
+            guard arView.hitTest(pt).contains(where: { $0.entity === lampRoot }) else { return }
+            moving = true; UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            setHint("Slide to move it, let go to set it down")
+        case .changed:
+            guard moving, let r = arView.raycast(from: pt, allowing: .estimatedPlane, alignment: .horizontal).first else { return }
+            var t = a.transform; t.translation = SIMD3(r.worldTransform.columns.3.x, r.worldTransform.columns.3.y, r.worldTransform.columns.3.z)
+            a.move(to: t, relativeTo: nil, duration: 0.08)
+        default:
+            if moving { moving = false; UIImpactFeedbackGenerator(style: .soft).impactOccurred(); setHint(placedHint) }
+        }
+    }
+
+    /// back to the start: size, turn and place again
+    @objc private func resetTap() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        sizeSlider.setValue(1, animated: true)
+        lampRoot.orientation = simd_quatf(angle: 0, axis: [0, 1, 0]); applySize()
+        if preview { return }
+        if let a = anchor { lampRoot.removeFromParent(); arView.scene.removeAnchor(a); anchor = nil }
+        if stirMode { stirMode = false; syncMode() }
+        modeBtn.isHidden = true; sizeSlider.isHidden = true; resetBtn.isHidden = true
+        setHint("Find a table or the floor, then tap to place your lamp")
     }
     private func syncMode() {
         var c = UIButton.Configuration.filled()
@@ -479,16 +526,18 @@ final class ARLampViewController: UIViewController {
         if let a = anchor {
             a.setTransformMatrix(m, relativeTo: nil)
         } else {
+            endWarm()
             let a = AnchorEntity(world: m)
+            lampRoot.position = .zero; lampRoot.orientation = simd_quatf(angle: 0, axis: [0, 1, 0]); applySize()
             a.addChild(lampRoot)
             arView.scene.addAnchor(a)
             anchor = a
-            moveGestures = arView.installGestures([.translation, .rotation, .scale], for: lampRoot)
+            if moveGestures.isEmpty { moveGestures = arView.installGestures([.rotation], for: lampRoot) }
             moveGestures.forEach { $0.isEnabled = !stirMode }
-            modeBtn.isHidden = false
+            modeBtn.isHidden = false; sizeSlider.isHidden = false; resetBtn.isHidden = false
             UIImpactFeedbackGenerator(style: .soft).impactOccurred()
         }
-        setHint(stirMode ? "Drag through the lamp to stir the wax" : "Drag to move · twist to turn · pinch to resize · tap a blob to split it")
+        setHint(stirMode ? "Drag through the lamp to stir the wax" : placedHint)
     }
 
     // MARK: overlay
@@ -515,16 +564,34 @@ final class ARLampViewController: UIViewController {
 
         modeBtn.addTarget(self, action: #selector(toggleMode), for: .touchUpInside)
         modeBtn.isHidden = !preview; syncMode()
+
+        sizeSlider.minimumValue = 0.4; sizeSlider.maximumValue = 1.8; sizeSlider.value = 1
+        sizeSlider.minimumValueImage = UIImage(systemName: "minus.magnifyingglass"); sizeSlider.maximumValueImage = UIImage(systemName: "plus.magnifyingglass")
+        sizeSlider.tintColor = color(look.waxHot); sizeSlider.minimumTrackTintColor = color(look.waxHot)
+        sizeSlider.maximumTrackTintColor = UIColor(white: 1, alpha: 0.3)
+        sizeSlider.addTarget(self, action: #selector(sizeChanged), for: .valueChanged)
+        sizeSlider.isHidden = !preview
+
+        resetBtn.setImage(UIImage(systemName: "arrow.counterclockwise", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)), for: .normal)
+        resetBtn.tintColor = .white; resetBtn.backgroundColor = UIColor(white: 0, alpha: 0.35); resetBtn.layer.cornerRadius = 22
+        resetBtn.addTarget(self, action: #selector(resetTap), for: .touchUpInside)
+        resetBtn.isHidden = !preview
+        let holdG = UILongPressGestureRecognizer(target: self, action: #selector(hold(_:))); holdG.minimumPressDuration = 0.35
+        arView.addGestureRecognizer(holdG)
         let panG = UIPanGestureRecognizer(target: self, action: #selector(pan(_:))); panG.maximumNumberOfTouches = 1
         arView.addGestureRecognizer(panG)
-        for v in [close, shot, hint, modeBtn] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        for v in [close, shot, hint, modeBtn, sizeSlider, resetBtn] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             close.topAnchor.constraint(equalTo: g.topAnchor, constant: 8), close.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 16),
             close.widthAnchor.constraint(equalToConstant: 44), close.heightAnchor.constraint(equalToConstant: 44),
             shot.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -20), shot.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             shot.widthAnchor.constraint(equalToConstant: 64), shot.heightAnchor.constraint(equalToConstant: 64),
-            hint.bottomAnchor.constraint(equalTo: shot.topAnchor, constant: -16), hint.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            resetBtn.topAnchor.constraint(equalTo: g.topAnchor, constant: 8), resetBtn.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -16),
+            resetBtn.widthAnchor.constraint(equalToConstant: 44), resetBtn.heightAnchor.constraint(equalToConstant: 44),
+            sizeSlider.bottomAnchor.constraint(equalTo: shot.topAnchor, constant: -14), sizeSlider.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            sizeSlider.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -64),
+            hint.bottomAnchor.constraint(equalTo: sizeSlider.topAnchor, constant: -12), hint.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             hint.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -48), hint.heightAnchor.constraint(greaterThanOrEqualToConstant: 34),
             modeBtn.centerYAnchor.constraint(equalTo: shot.centerYAnchor), modeBtn.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -20),
             modeBtn.heightAnchor.constraint(equalToConstant: 44),
