@@ -923,6 +923,7 @@ float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 float vnoise(vec2 x){ vec2 i=floor(x), u=fract(x); u=u*u*(3.-2.*u);
   return mix(mix(hash(i),hash(i+vec2(1.,0.)),u.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),u.x),u.y); }
 uniform vec4 uProf; uniform float uProfT; uniform vec4 uView; uniform float uWax3, uSceneOn, uRefl; uniform sampler2D uScene;
+vec2 scUV(vec2 q){ return (q-vec2(-0.7,-0.45))/vec2(2.8,1.9); }   // matches SCENE_EXT
 float prof(float s){ s=clamp(s,0.,1.);
   if(uProfT>6.5) return uProf.x+(1.-uProf.x)*pow(s,uProf.w);
   if(uProfT>5.5){ float c=uProf.y*0.5, q=(s-c)/c; return s<c ? max(uProf.x,sqrt(max(0.,1.-q*q))) : max(uProf.z,sqrt(max(0.,1.-q*q))); }
@@ -1079,7 +1080,7 @@ void main(){
     float vf=smoothstep(0.,0.1,y)*smoothstep(1.,0.88,y);
     col+=vec3(exp(-pow((side+0.6)/0.07,2.))*0.11+exp(-pow((side-0.72)/0.035,2.))*0.05)*vf*lf;
     col+=vec3(0.08)*smoothstep(0.88,1.,dxn);
-    if(uRefl>0.5 && uSceneOn>0.5){ vec3 rs=pow(texture2D(uScene,vec2((uGlass.x-side*uGlass.w*2.2)/uRes.x,p.y/uRes.y)).rgb,vec3(2.2)); col+=rs*(0.03+0.5*pow(clamp(dxn,0.,1.),4.))*vf; }   // the room in the glass
+    if(uRefl>0.5 && uSceneOn>0.5){ vec3 rs=pow(texture2D(uScene,scUV(vec2((uGlass.x-side*uGlass.w*2.2)/uRes.x,p.y/uRes.y))).rgb,vec3(2.2)); col+=rs*(0.03+0.5*pow(clamp(dxn,0.,1.),4.))*vf; }   // the room in the glass
     vec3 lampc=mix(uCool,uHot,0.6);
     float dxo=max(abs(p.x-uGlass.x)-uGlass.w*prof(y),0.);
     float dyo=max(max(uGlass.y-p.y,p.y-uGlass.z),0.)*0.38;
@@ -1092,7 +1093,7 @@ void main(){
     float pool=exp(-dist/(uGlass.w*2.6))*smoothstep(0.,uGlass.w*0.6,dist+uGlass.w*0.2)*lf*smoothstep(uGlass.z+uGlass.w*0.2,uGlass.z-uGlass.w*0.6,pw.y);
     room+=lampc*pool*0.08+mix(uCool,uHot,wht)*wsh*pool*(0.2+0.18*T);
     if(uSceneOn>0.5){   // a scene behind the lamp, lit by it: its glow, the pool of light under it, drifting wax shapes
-      vec3 scn=pow(texture2D(uScene,p/uRes).rgb,vec3(2.2));
+      vec3 scn=pow(texture2D(uScene,scUV(p/uRes)).rgb,vec3(2.2));
       vec3 li=vec3(0.11)+lampc*(exp(-dist/(uGlass.w*1.7))*0.95+exp(-dist/(uGlass.w*5.5))*0.4)*lf*(1.+0.15*uBreath);
       li+=bulbc*0.55*lf*exp(-abs(p.x-uGlass.x)/(uGlass.w*1.6))*exp(-max(uGlass.y-p.y,0.)/(uGlass.w*2.))*step(p.y,uGlass.y);
       room=scn*li+mix(uCool,uHot,wht)*wsh*pool*(0.12+0.1*T);
@@ -4401,7 +4402,7 @@ let sceneId = store.get("scene", "glow"), tableI = store.get("table", 0), reflOn
 function tableOn() { try { return tableI > 0 && sceneId !== "glow"; } catch (e) { return false; } }   // (safe before the studio has loaded)
 let wax3 = store.get("wax3", false), dWax3 = wax3 ? 1 : 0, sceneDirty = true, sceneShown = false;
 const FS_SCENE = `precision highp float;
-uniform vec2 uRes; uniform float uKind, uTable, uBaseY, uCx, uL, uBaseW; uniform sampler2D uPhoto; uniform vec2 uPS;
+uniform vec2 uRes, uOrg; uniform float uStep; uniform float uKind, uTable, uBaseY, uCx, uL, uBaseW; uniform sampler2D uPhoto; uniform vec2 uPS;
 float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 float noise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
   return mix(mix(hash(i),hash(i+vec2(1.,0.)),u.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),u.x),u.y); }
@@ -4426,7 +4427,8 @@ vec3 wall(vec2 p, vec2 fc){
     c=vec3(0.26,0.035,0.065)*(0.25+0.75*pow(f,1.6))*(0.85+0.3*noise(p*vec2(4.,140.)))+vec3(0.12,0.03,0.05)*pow(f,12.)*0.6; }
   else if(uKind<5.5){ float n=fbm(p*5.)*0.7+fbm(p*24.)*0.3; c=vec3(0.32,0.32,0.33)*(0.68+0.46*n); c*=1.-0.4*step(0.94,noise(p*150.));
     c*=1.-0.3*(1.-smoothstep(0.,0.006,abs(fract(p.y*2.1)-0.5)-0.494)); }
-  else { vec2 uv=(vec2(fc.x/uRes.x,1.-fc.y/uRes.y)-0.5)*uPS+0.5; c=pow(texture2D(uPhoto,uv).rgb,vec3(2.2))*1.6; }
+  else { vec2 uv=(vec2(fc.x/uRes.x,1.-fc.y/uRes.y)-0.5)*uPS+0.5; uv=1.-abs(mod(uv,2.)-1.);   // past the photo's edges: mirrored, never smeared
+    c=pow(texture2D(uPhoto,uv).rgb,vec3(2.2))*1.6; }
   return c;
 }
 vec3 tableTex(vec2 tc){
@@ -4438,7 +4440,7 @@ vec3 tableTex(vec2 tc){
   return vec3(0.055,0.06,0.066)*(0.75+0.5*fbm(tc*vec2(3.,11.)))*(0.9+0.2*noise(tc*90.));
 }
 void main(){
-  vec2 fc=gl_FragCoord.xy, p=vec2((fc.x-uCx)/uRes.y,fc.y/uRes.y);
+  vec2 fc=uOrg+gl_FragCoord.xy*uStep, p=vec2((fc.x-uCx)/uRes.y,fc.y/uRes.y);
   vec3 c=wall(p,fc);
   if(uTable>0.5){
     float yB=uBaseY+0.07*uL, yF=uBaseY-0.17*uL;
@@ -4462,16 +4464,22 @@ if (sgl) {
     sgl.useProgram(SP);
     const bb = sgl.createBuffer(); sgl.bindBuffer(sgl.ARRAY_BUFFER, bb); sgl.bufferData(sgl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), sgl.STATIC_DRAW);
     const al = sgl.getAttribLocation(SP, "a"); sgl.enableVertexAttribArray(al); sgl.vertexAttribPointer(al, 2, sgl.FLOAT, false, 0, 0);
-    ["uRes", "uKind", "uTable", "uBaseY", "uCx", "uL", "uBaseW", "uPhoto", "uPS"].forEach(n => SU[n] = sgl.getUniformLocation(SP, n));
+    ["uRes", "uOrg", "uStep", "uKind", "uTable", "uBaseY", "uCx", "uL", "uBaseW", "uPhoto", "uPS"].forEach(n => SU[n] = sgl.getUniformLocation(SP, n));
     sPhotoTex = sgl.createTexture(); sgl.bindTexture(sgl.TEXTURE_2D, sPhotoTex);
     for (const [k, v] of [[sgl.TEXTURE_MIN_FILTER, sgl.LINEAR], [sgl.TEXTURE_MAG_FILTER, sgl.LINEAR], [sgl.TEXTURE_WRAP_S, sgl.CLAMP_TO_EDGE], [sgl.TEXTURE_WRAP_T, sgl.CLAMP_TO_EDGE]]) sgl.texParameteri(sgl.TEXTURE_2D, k, v);
     sgl.texImage2D(sgl.TEXTURE_2D, 0, sgl.RGB, 1, 1, 0, sgl.RGB, sgl.UNSIGNED_BYTE, new Uint8Array([20, 18, 20]));
   }
 }
 // paint a scene at w×h for a lamp whose base sits at baseY (pixels from the bottom), centre cx, length L
-function paintScene(w, h, id, table, cx, baseY, L, baseW) {
+// The scene reaches well past the screen (SCENE_EXT), so the lamp can glide and shrink beside a menu without the
+// room running out at the edges.
+const SCENE_EXT = { x0: -0.7, y0: -0.45, w: 2.8, h: 1.9, q: 0.66 };
+function paintScene(w, h, id, table, cx, baseY, L, baseW, ext) {
   if (!SP) return false;
-  scv.width = w; scv.height = h; sgl.viewport(0, 0, w, h); sgl.useProgram(SP);
+  const E = ext ? SCENE_EXT : { x0: 0, y0: 0, w: 1, h: 1, q: 1 };
+  const tw = Math.round(w * E.w * E.q), th = Math.round(h * E.h * E.q);
+  scv.width = tw; scv.height = th; sgl.viewport(0, 0, tw, th); sgl.useProgram(SP);
+  sgl.uniform2f(SU.uOrg, E.x0 * w, E.y0 * h); sgl.uniform1f(SU.uStep, 1 / E.q);
   const k = id === "photo" ? 6 : (SCENE_K[id] ?? 0);
   let ps = [1, 1]; if (k === 6 && photo) { const ia = photo.w / photo.h, sa = w / h; ps = ia > sa ? [sa / ia, 1] : [1, ia / sa]; }
   sgl.uniform2f(SU.uRes, w, h); sgl.uniform1f(SU.uKind, k); sgl.uniform1f(SU.uTable, table);
@@ -4493,7 +4501,7 @@ function sceneUpdate() {
   if (!sceneDirty) return;
   sceneDirty = false;
   const w = Math.max(64, canvas.width >> 1), h = Math.max(64, canvas.height >> 1), k = w / W;
-  if (!paintScene(w, h, sceneId, tableI, lampGeo.cx * k, (H - lampGeo.bottom) * k, lampGeo.L * k, lampGeo.hwMax * 1.25 * k)) return;
+  if (!paintScene(w, h, sceneId, tableI, lampGeo.cx * k, (H - lampGeo.bottom) * k, lampGeo.L * k, lampGeo.hwMax * 1.25 * k, true)) return;
   gl.bindTexture(gl.TEXTURE_2D, sceneTex);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, scv);

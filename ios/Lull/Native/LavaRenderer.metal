@@ -19,6 +19,7 @@ struct LavaU {
     float4 v;      // the lamp's glide beside a menu: translate.xy (pixels, y up), scale
 };
 
+static float2 scUV(float2 q) { float2 u = (q - float2(-0.7, -0.45)) / float2(2.8, 1.9); return float2(u.x, 1. - u.y); }   // the page's SCENE_EXT
 static float hashL(float2 p) { return fract(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
 static float vnoiseL(float2 x) {
     float2 i = floor(x), u = fract(x); u = u * u * (3. - 2. * u);
@@ -264,7 +265,7 @@ fragment float4 lavaFragment(LavaVOut in [[stage_in]], constant LavaU &U [[buffe
         col += float3(0.08) * smoothstep(0.88, 1., dxn);
         constexpr sampler scs(filter::linear, address::clamp_to_edge);
         float uSceneOn = U.v.w, uRefl = U.i.w;
-        if (uRefl > 0.5 && uSceneOn > 0.5) { float3 rs = pow(scene.sample(scs, float2((uGlass.x - side * uGlass.w * 2.2) / uRes.x, 1. - p.y / uRes.y)).rgb, float3(2.2)); col += rs * (0.03 + 0.5 * pow(clamp(dxn, 0., 1.), 4.)) * vf; }
+        if (uRefl > 0.5 && uSceneOn > 0.5) { float3 rs = pow(scene.sample(scs, scUV(float2((uGlass.x - side * uGlass.w * 2.2) / uRes.x, p.y / uRes.y))).rgb, float3(2.2)); col += rs * (0.03 + 0.5 * pow(clamp(dxn, 0., 1.), 4.)) * vf; }
         float3 lampc = mix(uCool, uHot, 0.6);
         float dxo = max(abs(p.x - uGlass.x) - uGlass.w * profL(y, uProf, uProfT), 0.);
         float dyo = max(max(uGlass.y - p.y, p.y - uGlass.z), 0.) * 0.38;
@@ -276,7 +277,7 @@ fragment float4 lavaFragment(LavaVOut in [[stage_in]], constant LavaU &U [[buffe
         float pool = exp(-dist / (uGlass.w * 2.6)) * smoothstep(0., uGlass.w * 0.6, dist + uGlass.w * 0.2) * lf * smoothstep(uGlass.z + uGlass.w * 0.2, uGlass.z - uGlass.w * 0.6, pw.y);
         room += lampc * pool * 0.08 + mix(uCool, uHot, wht) * wsh * pool * (0.2 + 0.18 * T);
         if (uSceneOn > 0.5) {   // a scene behind the lamp, lit by it
-            float3 scn = pow(scene.sample(scs, float2(p.x / uRes.x, 1. - p.y / uRes.y)).rgb, float3(2.2));
+            float3 scn = pow(scene.sample(scs, scUV(p / uRes)).rgb, float3(2.2));
             float3 li = float3(0.11) + lampc * (exp(-dist / (uGlass.w * 1.7)) * 0.95 + exp(-dist / (uGlass.w * 5.5)) * 0.4) * lf * (1. + 0.15 * uBreath);
             li += bulbc * 0.55 * lf * exp(-abs(p.x - uGlass.x) / (uGlass.w * 1.6)) * exp(-max(uGlass.y - p.y, 0.) / (uGlass.w * 2.)) * step(p.y, uGlass.y);
             room = scn * li + mix(uCool, uHot, wht) * wsh * pool * (0.12 + 0.1 * T);
