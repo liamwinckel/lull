@@ -1,5 +1,6 @@
 import UIKit
 import ARKit
+import Combine
 import RealityKit
 import Metal
 
@@ -62,6 +63,8 @@ final class ARLampViewController: UIViewController {
     /// the one on screen, for the lamp's frames
     static weak var current: ARLampViewController?
     private var feedBusy = false
+    private var room: RoomTexture?                // the camera's picture, for the liquid to look through
+    private var roomSub: Cancellable?
     private let look: Look
     private var arView: ARView!
     private let lampRoot = ModelEntity()          // what you move, turn and pinch
@@ -175,6 +178,10 @@ final class ARLampViewController: UIViewController {
             cfg.frameSemantics.insert(.personSegmentationWithDepth)   // so do hands and people
         }
         arView.session.run(cfg)
+        roomSub = arView.scene.subscribe(to: SceneEvents.Update.self) { [weak self] _ in   // the room behind the liquid, each frame
+            guard let self, let room = self.room, let f = self.arView.session.currentFrame else { return }
+            room.update(f, viewport: self.arView.bounds.size, orientation: self.view.window?.windowScene?.interfaceOrientation ?? .portrait)
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -265,6 +272,27 @@ final class ARLampViewController: UIViewController {
         return m
     }
 
+    /// a round pool of light: the lamp's glow (liquid lit by the bulb, warmed by the wax), fading out from its foot
+    private func poolTexture() -> TextureResource? {
+        let n = 128
+        let lit = look.liq.isEmpty ? look.liqBot * 2 : look.liq[min(4, look.liq.count - 1)]
+        var c = simd_mix(lit, simd_mix(look.waxCool, look.waxHot, SIMD3(repeating: 0.5)), SIMD3(repeating: 0.35))
+        c /= max(c.max(), 0.05)                                   // its hue at full strength
+        let strength = 0.16 + 0.3 * look.light
+        var px = [UInt8](repeating: 0, count: n * n * 4)
+        for y in 0..<n { for x in 0..<n {
+            let dx = (Float(x) + 0.5) / Float(n) * 2 - 1, dy = (Float(y) + 0.5) / Float(n) * 2 - 1
+            let r = (dx * dx + dy * dy).squareRoot()
+            let a = max(0, 1 - r); let al = min(1, a * a * a * strength * 1.6)
+            let i = (y * n + x) * 4
+            // premultiplied: RealityKit blends transparent textures that way
+            px[i] = UInt8(min(255, c.x * al * 255)); px[i + 1] = UInt8(min(255, c.y * al * 255)); px[i + 2] = UInt8(min(255, c.z * al * 255)); px[i + 3] = UInt8(al * 255)
+        } }
+        guard let ctx = CGContext(data: &px, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let img = ctx.makeImage() else { return nil }
+        return try? TextureResource.generate(from: img, options: .init(semantic: .color))
+    }
+
     /// the liquid's colour down the glass, exactly as the lamp draws it (or its two colours, lit from below)
     private func liquidTexture() -> TextureResource? {
         let cols: [SIMD3<Float>] = !look.liq.isEmpty ? look.liq : (0..<32).map { i in
@@ -341,9 +369,28 @@ final class ARLampViewController: UIViewController {
         let fillTop = y0 + (y1 - y0) * 0.95
         let liq: [SIMD2<Float>] = (0...40).map { i in let t = Float(i) / 40 * 0.95; return [max(glassAt(t) - 0.003, 0.004), y0 + (y1 - y0) * t] }
         if let m = lathe(liq, capBottom: false, capTop: true, v: y0...fillTop) {
-            var mat = UnlitMaterial(applyPostProcessToneMap: false)   // exactly the colour the lamp shows, whatever the room's light
-            if let tex = liquidTexture() { mat.color = .init(tint: .white, texture: .init(tex)) } else { mat.color = .init(tint: color(look.liqBot, 1.4)) }
-            mat.faceCulling = .front                               // only its far side: a solid wall of colour behind the wax, which sits in front
+            let px = view.bounds.size, sc = Float(UIScreen.main.scale) * 0.5
+            room = RoomTexture(width: max(64, Int(Float(px.width) * sc)), height: max(64, Int(Float(px.height) * sc)))
+            let mat: RealityKit.Material
+            #if targetEnvironment(simulator)
+            let canCustom = false                                  // the simulator can't run RealityKit's custom shaders
+            #else
+            let canCustom = true
+            #endif
+            if canCustom, let room, let lib = MTLCreateSystemDefaultDevice()?.makeDefaultLibrary(),
+               var cm = try? CustomMaterial(surfaceShader: .init(named: "lullLiquidSurface", in: lib), lightingModel: .lit) {
+                // a little translucent: mostly the lamp's own colour, with the room showing softly through, bent by the glass
+                if let tex = liquidTexture() { cm.baseColor = .init(tint: .white, texture: .init(tex)) }
+                cm.custom.texture = .init(room.texture)
+                cm.custom.value = [0.05, 0.4, 0, 0]
+                cm.faceCulling = .front                            // only its far side: the wax sits in front of it
+                mat = cm
+            } else {
+                var um = UnlitMaterial(applyPostProcessToneMap: false)
+                if let tex = liquidTexture() { um.color = .init(tint: .white, texture: .init(tex)) } else { um.color = .init(tint: color(look.liqBot, 1.4)) }
+                um.faceCulling = .front
+                mat = um
+            }
             let e = ModelEntity(mesh: m, materials: [mat])
             e.components.set(ModelSortGroupComponent(group: sortGroup, order: 1))
             body.addChild(e)
@@ -358,6 +405,17 @@ final class ARLampViewController: UIViewController {
             let e = ModelEntity(mesh: m, materials: [g])
             e.components.set(ModelSortGroupComponent(group: sortGroup, order: 2))
             e.components.set(GroundingShadowComponent(castsShadow: true))
+            body.addChild(e)
+        }
+
+        // the lamp's light on the table: a soft pool in the colour of its liquid and wax, brighter with more Light
+        if let pool = poolTexture() {
+            var pm = UnlitMaterial(applyPostProcessToneMap: false)
+            pm.color = .init(tint: .white, texture: .init(pool))
+            pm.blending = .transparent(opacity: .init(floatLiteral: 1))
+            let e = ModelEntity(mesh: .generatePlane(width: 1.4, depth: 1.4), materials: [pm])
+            e.position = [0, 0.002, 0]
+            e.components.set(ModelSortGroupComponent(group: sortGroup, order: -1))
             body.addChild(e)
         }
 
@@ -476,7 +534,7 @@ final class ARLampViewController: UIViewController {
     private func setHint(_ s: String) { hint.text = "   \(s)   " }
 
     @objc private func closeTap() {
-        ARLampViewController.current = nil
+        ARLampViewController.current = nil; roomSub?.cancel(); roomSub = nil
         dismiss(animated: true) { [onClose] in onClose?() }
     }
 
