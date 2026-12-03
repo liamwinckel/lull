@@ -158,10 +158,11 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
     private var framePipeline: MTLRenderPipelineState?
     private var frameTex: MTLTexture?
     private var frameNext: MTLTexture??                     // .some(nil) = take it away
+    private var frameRect = SIMD4<Float>(0, 0, 1, 1), frameRectNext = SIMD4<Float>(0, 0, 1, 1)
     private var frameGen = 0
     private let frameQ = DispatchQueue(label: "lull.frame", qos: .userInitiated)
     private func applyFrame(_ t: MTLTexture?) {
-        if freezeReq { frameNext = .some(t) } else { frameTex = t }
+        if freezeReq { frameNext = .some(t) } else { frameTex = t; frameRect = frameRectNext }
         if let v = view, v.isPaused, !v.isHidden, !frames.isEmpty { v.isPaused = false }
     }
     func setFrame(_ b: [String: Any]) {
@@ -169,6 +170,11 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         if b["off"] as? Bool == true { applyFrame(nil); return }
         guard let dev = view?.device, let queue, let s = b["img"] as? String, let key = b["key"] as? String,
               let comma = s.firstIndex(of: ","), let data = Data(base64Encoded: String(s[s.index(after: comma)...])) else { return }
+        var rect = SIMD4<Float>(0, 0, 1, 1)
+        if let r = b["rect"] as? [NSNumber], r.count == 4 { rect = SIMD4(r[0].floatValue, r[1].floatValue, max(r[2].floatValue, 1e-4), max(r[3].floatValue, 1e-4)) }
+        #if DEBUG
+        NSLog("LULLFRAME picture made in %@ ms, %d KB", (b["ms"] as? NSNumber) ?? -1, s.count / 1024)
+        #endif
         frameQ.async { [weak self] in
             // decode into premultiplied RGBA, upload, and build mipmaps (it's drawn smaller when the lamp moves aside)
             guard let src = CGImageSourceCreateWithData(data as CFData, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return }
@@ -184,6 +190,7 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
             if let cb = queue.makeCommandBuffer(), let bl = cb.makeBlitCommandEncoder() { bl.generateMipmaps(for: tex); bl.endEncoding(); cb.commit(); cb.waitUntilCompleted() }
             DispatchQueue.main.async {
                 guard let self, gen == self.frameGen else { return }
+                self.frameRectNext = rect
                 self.applyFrame(tex)
                 self.waitFrame = false; self.releaseHold()
                 let k = key.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "'", with: "")
@@ -218,6 +225,7 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         guard let fp = framePipeline, let ft = frameTex else { return }
         e.setRenderPipelineState(fp); e.setFragmentTexture(ft, index: 0)
         u.withUnsafeBytes { e.setFragmentBytes($0.baseAddress!, length: $0.count, index: 0) }
+        var r = frameRect; e.setFragmentBytes(&r, length: 16, index: 1)
         e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     }
     /// CSS cubic-bezier(0.16, 1, 0.3, 1), exactly as the page's animation runs it
@@ -395,7 +403,7 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
                     drawFrame(ze, u)                                  // the kept picture holds the old lamp too
                     ze.endEncoding()
                     freezeT0 = now; froze = true
-                    if let n = frameNext { frameTex = n; frameNext = nil }   // now the new lamp can come in underneath
+                    if let n = frameNext { frameTex = n; frameRect = frameRectNext; frameNext = nil }   // now the new lamp can come in underneath
                 }
             }
         }
