@@ -2130,7 +2130,6 @@ function nfWanted() {
 function nfReflA() { try { return sceneShown && tableI > 0 ? REFL_A[tableI] : 0; } catch (e) { return 0; } }
 function nfKeyNow() { return [reflKey, W, H, window.devicePixelRatio || 1, nfReflA()].join("|"); }
 function nfSet(on) { nfShown = on; document.body.classList.toggle("nframe", on); }
-window.__lullFrameReady = k => { if (k === nfKey && nfWanted()) nfSet(true); };
 function nfRaster(k) {
   if (k !== nfKey || !lampGeo) return;
   const t0 = performance.now();
@@ -2165,12 +2164,20 @@ function nfRaster(k) {
       fr.readAsDataURL(bl);
     }, "image/png");
   };
+  img.onerror = () => { nat("log", { msg: "LULLERR frame picture failed " + w + "x" + h }); nfFails++; if (k === nfKey && nfFails < 4) setTimeout(() => nfRaster(k), 400); };
   img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(src);
 }
+let nfFails = 0, nfAskT = 0;
+window.__lullFrameReady = k => { nfFails = 0; if (k === nfKey && nfWanted()) nfSet(true); };
 function nfSync() {
   if (!nfWanted()) { if (nfShown || nfKey) { nfKey = ""; nfSet(false); clearTimeout(nfTimer); nat("frameTex", { off: true }); } return; }
-  const k = nfKeyNow(); if (k === nfKey) return;
-  nfKey = k; clearTimeout(nfTimer);
+  const k = nfKeyNow();
+  if (k === nfKey) {
+    // asked for but never came back (a picture can fail to make): ask again
+    if (!nfShown && nfKey && performance.now() - nfAskT > 1500) { nfAskT = performance.now(); nfRaster(k); }
+    return;
+  }
+  nfKey = k; clearTimeout(nfTimer); nfAskT = performance.now();
   // Metal is drawing it: keep it there and swap in the new picture as soon as it's made (~45 ms). Never hand it
   // back to the page mid-change: that swap is what made switching presets jump about.
   if (nfShown) { nfRaster(k); return; }
@@ -3308,7 +3315,7 @@ function bezier(x1, y1, x2, y2) {   // CSS-style cubic-bezier easing
     for (let i = 0; i < 6; i++) { const e = X(s) - x, d = dX(s); if (Math.abs(e) < 1e-5 || Math.abs(d) < 1e-6) break; s -= e / d; }
     return Y(clamp(s, 0, 1)); };
 }
-const glide = bezier(0.16, 1, 0.3, 1);
+const glide = bezier(0.4, 0, 0.2, 1);   // eases in and settles softly (a sharp start read as a lurch)
 function lampAt(now) { const k = glide((now - lv.t0) / lv.dur); return [0, 1, 2].map(i => lv.a[i] + (lv.b[i] - lv.a[i]) * k); }
 function lampTo(tx, ty, sc) {
   const now = performance.now(), c = lampAt(now);
@@ -3318,8 +3325,8 @@ function lampTo(tx, ty, sc) {
     // In the app the cap and base glide as one compositor animation (iOS runs it on its own, smoothly), and the app
     // plays the very same curve for the lava from this one message, so the two move as one.
     // (both start 50 ms on, so the compositor has the animation in hand before anything moves: no catch-up jump)
-    const a = tfOf(c, true), b = tfOf(lv.b, true), opt = { duration: lv.dur, delay: GLIDE_LEAD, fill: "backwards", easing: "cubic-bezier(0.16,1,0.3,1)" };
-    lv.t0 = now + GLIDE_LEAD;
+    const a = tfOf(c, true), b = tfOf(lv.b, true), opt = { duration: lv.dur, delay: GLIDE_LEAD, fill: "backwards", easing: "cubic-bezier(0.4,0,0.2,1)" };
+    lv.t0 = now + (nfShown ? 0 : GLIDE_LEAD);
     svgTf = tfOf(lv.b); svg.style.transform = svgTf;
     try { if (svgAnim) svgAnim.cancel(); svgAnim = svg.animate([{ transform: a }, { transform: b }], opt); } catch (e) { svgAnim = null; }
     const rf = document.getElementById("lampRefl");
@@ -3327,7 +3334,17 @@ function lampTo(tx, ty, sc) {
       const m = ` translate(0px,${(2 * lampGeo.bottom).toFixed(1)}px) scale(1,-1)`;
       try { if (reflAnim) reflAnim.cancel(); reflAnim = rf.animate([{ transform: a + m }, { transform: b + m }], opt); } catch (e) { reflAnim = null; }
     }
-    nat("glide", { a: glideU(c), b: glideU(lv.b), dur: lv.dur / 1000, delay: GLIDE_LEAD / 1000 });
+    const msg = { a: glideU(c), b: glideU(lv.b), dur: lv.dur / 1000 };
+    if (nfShown || !svgAnim) nat("glide", { ...msg, delay: 0 });   // Metal draws both: start together, now
+    else {
+      // the page draws the frame: start the lava when iOS has the frame's animation running, at the same point in it
+      const an = svgAnim; let sent = false;
+      const send = () => { if (sent || svgAnim !== an) return; sent = true;
+        const el = an.currentTime != null ? Math.max(0, an.currentTime - GLIDE_LEAD) / 1000 : 0;
+        nat("glide", { ...msg, delay: -el }); };
+      an.ready.then(() => requestAnimationFrame(send)).catch(() => {});
+      setTimeout(send, 160);
+    }
   }
 }
 let svgTf = "", svgAnim = null, reflAnim = null;

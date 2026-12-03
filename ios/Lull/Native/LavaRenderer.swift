@@ -228,10 +228,10 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         var r = frameRect; e.setFragmentBytes(&r, length: 16, index: 1)
         e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     }
-    /// CSS cubic-bezier(0.16, 1, 0.3, 1), exactly as the page's animation runs it
+    /// CSS cubic-bezier(0.4, 0, 0.2, 1), exactly as the page's animation runs it
     private func glideEase(_ x: Double) -> Double {
         if x <= 0 { return 0 }; if x >= 1 { return 1 }
-        let x1 = 0.16, y1 = 1.0, x2 = 0.3, y2 = 1.0
+        let x1 = 0.4, y1 = 0.0, x2 = 0.2, y2 = 1.0
         let cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx, cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by
         var t = x
         for _ in 0..<8 {
