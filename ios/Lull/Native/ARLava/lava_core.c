@@ -18,7 +18,6 @@ static const float COOL = 0.001f, COOLTOP = 0.06f, COOLFROM = 0.7f, AMB = 0.12f,
 
 // surface grid
 #define CS 0.034f           // cell size (lamp units)
-#define HALF 0.62f          // grid half width
 #define KR 0.085f           // splat radius
 #define ISO 1.1f            // surface level (a lone particle stays below it, so stray beads don't show)
 
@@ -31,19 +30,34 @@ struct LavaCore {
   uint32_t seed; float heatScale;
   int stirOn; float sx, sy, sdx, sdy, sr;
   // mesher
-  int MX, MY, MZ; float y0;
+  int MX, MY, MZ; float y0, half;
+  float *prof; int np; float maxR;     // the glass's shape (radius from bottom to top), or the classic taper
   float *F, *FT; int *cellV;
 };
 
 static float rnd(LavaCore *c) { c->seed = (uint32_t)(((uint64_t)c->seed * 16807u) % 2147483647u); return c->seed / 2147483647.0f; }
-static float radius(const LavaCore *c, float yw) { float t = 1.0f - yw / c->h; if (t < 0) t = 0; return 0.30f + 0.20f * powf(t, 1.1f); }
+static float radius(const LavaCore *c, float yw) {
+  if (c->np > 1) {
+    float t = yw / c->h; t = t < 0 ? 0 : t > 1 ? 1 : t;
+    float f = t * (c->np - 1); int i = (int)f; if (i >= c->np - 1) return c->prof[c->np - 1];
+    float k = f - i; return c->prof[i] * (1 - k) + c->prof[i + 1] * k;
+  }
+  float t = 1.0f - yw / c->h; if (t < 0) t = 0; return 0.30f + 0.20f * powf(t, 1.1f);
+}
 
-LavaCore *lava_create(int n, float h, uint32_t seed) {
+LavaCore *lava_create(int n, float h, uint32_t seed) { return lava_create_shaped(n, h, seed, 0, 0); }
+
+LavaCore *lava_create_shaped(int n, float h, uint32_t seed, const float *radii, int nr) {
   LavaCore *c = calloc(1, sizeof(LavaCore));
+  c->maxR = 0.5f;
+  if (radii && nr > 1) {
+    c->prof = calloc(nr, sizeof(float)); c->np = nr; c->maxR = 0;
+    for (int i = 0; i < nr; i++) { c->prof[i] = radii[i] < 0.06f ? 0.06f : radii[i]; if (c->prof[i] > c->maxR) c->maxR = c->prof[i]; }
+  }
   c->n = n; c->h = h; c->S = 1.0f / HW; c->HS = h * c->S; c->seed = seed ? seed : 7; c->heatScale = 1;
   float **arr[] = { &c->x, &c->y, &c->z, &c->px, &c->py, &c->pz, &c->vx, &c->vy, &c->vz, &c->T, &c->Tn };
   for (int i = 0; i < 11; i++) *arr[i] = calloc(n, sizeof(float));
-  c->GX = (int)ceilf(1.1f * c->S) + 3; c->GZ = c->GX; c->GY = (int)ceilf(c->HS) + 3; c->NC = c->GX * c->GY * c->GZ;
+  c->GX = (int)ceilf((2 * c->maxR + 0.1f) * c->S) + 3; c->GZ = c->GX; c->GY = (int)ceilf(c->HS) + 3; c->NC = c->GX * c->GY * c->GZ;
   c->cellStart = calloc(c->NC + 1, sizeof(int)); c->cursor = calloc(c->NC + 1, sizeof(int));
   c->cellIdx = calloc(n, sizeof(int)); c->ci = calloc(n, sizeof(int)); c->cj = calloc(n, sizeof(int)); c->ck = calloc(n, sizeof(int));
   // one warm blob just lifting off; the rest is the pool on the coil
@@ -57,7 +71,8 @@ LavaCore *lava_create(int n, float h, uint32_t seed) {
     c->x[i] = cosf(a) * r * S; c->z[i] = sinf(a) * r * S; c->y[i] = yy * S; c->T[i] = 0.25f + rnd(c) * 0.2f;
   }
   // mesher grid
-  c->MX = (int)ceilf(2 * HALF / CS); c->MZ = c->MX; c->y0 = -0.06f; c->MY = (int)ceilf((h + 0.12f) / CS);
+  c->half = c->maxR + KR + 0.04f;
+  c->MX = (int)ceilf(2 * c->half / CS); c->MZ = c->MX; c->y0 = -0.06f; c->MY = (int)ceilf((h + 0.12f) / CS);
   size_t pts = (size_t)(c->MX + 1) * (c->MY + 1) * (c->MZ + 1);
   c->F = calloc(pts, sizeof(float)); c->FT = calloc(pts, sizeof(float));
   c->cellV = calloc((size_t)c->MX * c->MY * c->MZ, sizeof(int));
@@ -69,7 +84,7 @@ void lava_destroy(LavaCore *c) {
   float *arr[] = { c->x, c->y, c->z, c->px, c->py, c->pz, c->vx, c->vy, c->vz, c->T, c->Tn };
   for (int i = 0; i < 11; i++) free(arr[i]);
   free(c->cellStart); free(c->cursor); free(c->cellIdx); free(c->ci); free(c->cj); free(c->ck);
-  free(c->F); free(c->FT); free(c->cellV); free(c);
+  free(c->F); free(c->FT); free(c->cellV); free(c->prof); free(c);
 }
 
 void lava_stir(LavaCore *c, float x, float y, float dx, float dy, float r) { c->stirOn = 1; c->sx = x; c->sy = y; c->sdx = dx; c->sdy = dy; c->sr = r; }
@@ -182,7 +197,7 @@ static const int EDGES[12][2] = { {0,1},{2,3},{4,5},{6,7},{0,2},{1,3},{4,6},{5,7
 
 int lava_mesh(LavaCore *c, float *verts, int maxVerts, uint32_t *indices, int maxIndices, int *outIndexCount) {
   const int MX = c->MX, MY = c->MY, MZ = c->MZ, PX = MX + 1, PY = MY + 1, PZ = MZ + 1;
-  const float x0 = -HALF, y0 = c->y0, z0 = -HALF, inv = 1.0f / CS, kr2 = KR * KR;
+  const float x0 = -c->half, y0 = c->y0, z0 = -c->half, inv = 1.0f / CS, kr2 = KR * KR;
   size_t pts = (size_t)PX * PY * PZ;
   memset(c->F, 0, pts * sizeof(float)); memset(c->FT, 0, pts * sizeof(float));
   const int reach = (int)ceilf(KR / CS);

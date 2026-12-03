@@ -3969,10 +3969,11 @@ const PW = (() => {
   };
   // debug builds: open the native Metal lamp with this exact look and these blobs, to compare
   window.__lullMetalDev = () => { $("#mtlGo").style.display = ""; $("#labGo").style.display = ""; };
-  $("#arGo").addEventListener("click", () => {   // the lamp in your room through the camera (ARKit, on-device)
+  $("#arGo").addEventListener("click", async () => {   // the lamp in your room through the camera (ARKit, on-device)
+    let pay = null;
+    try { pay = await arPayload(); } catch (e) {}
     closeSheet();
-    const h = [...tone(cur.hot)], c = [...tone(cur.cool)];
-    nat("ar", { waxHot: h, waxCool: c, liqTop: [...cur.liqTop], liqBot: [...cur.liqBot] });
+    nat("ar", pay || { waxHot: [...tone(cur.hot)], waxCool: [...tone(cur.cool)], liqTop: [...cur.liqTop], liqBot: [...cur.liqBot] });
   });
   $("#labGo").addEventListener("click", () => { location.href = "lab/index.html"; });   // test builds: the 3D wax / glass / room prototype
   $("#mtlGo").addEventListener("click", () => {
@@ -4609,6 +4610,52 @@ if (sceneId === "photo" && !(() => { try { return localStorage.getItem("lullScen
 function sync3d() { $("#sw3d").classList.toggle("on", wax3); }
 $("#sw3d").addEventListener("click", e => { e.stopPropagation(); wax3 = !wax3; store.set("wax3", wax3); sync3d(); haptic("light"); });
 sync3d();
+
+
+// View in your room: everything the AR lamp needs to be the lamp you're looking at. The cap and base are drawn
+// exactly as on screen, then measured row by row (outline and colour) so any shape becomes a solid of revolution;
+// the glass follows the same curve as the shader; colours and the look's settings come along.
+async function arPayload() {
+  const F = curFrame(), L = 1000, Wd = 1800, cx = Wd / 2;
+  const gT = F.cap * L, gB = gT + F.glass * L;
+  const hwMax = lampGeo ? lampGeo.hwMax * L / lampGeo.L : Math.min(W * (F.wk > 1.2 ? 0.38 : 0.27) * L / Math.min(H * 0.8, W * 2.4), F.glass * L * 0.21 * F.wk);
+  const geo = { cx, top: 0, L, gT, gB, hwMax, bottom: L };
+  const th = themeById(themeId);
+  const src = `<svg xmlns="http://www.w3.org/2000/svg" width="${Wd}" height="${L}" viewBox="0 0 ${Wd} ${L}">${frameSVG(F, geo, { hot: th.hot, id: "ar" })}</svg>`;
+  const img = new Image(); img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(src);
+  await img.decode();
+  const cv = document.createElement("canvas"); cv.width = Wd; cv.height = L;
+  const cx2 = cv.getContext("2d", { willReadFrequently: true }); cx2.drawImage(img, 0, 0);
+  const px = cx2.getImageData(0, 0, Wd, L).data;
+  const part = (y0, y1) => {
+    const rows = [], cols = [];
+    for (let y = Math.max(0, Math.round(y0)); y <= Math.min(L - 1, Math.round(y1)); y += 3) {
+      let l = -1, r = -1;
+      for (let x = 0; x < Wd; x += 2) if (px[(y * Wd + x) * 4 + 3] > 60) { l = x; break; }
+      if (l >= 0) for (let x = Wd - 1; x >= 0; x -= 2) if (px[(y * Wd + x) * 4 + 3] > 60) { r = x; break; }
+      const half = l >= 0 ? Math.max(Math.abs(cx - l), Math.abs(r - cx)) : 0;
+      let R = 0, G = 0, B = 0, n = 0;
+      if (half > 0) for (let x = Math.round(cx - half * 0.8); x <= cx + half * 0.8; x += 3) { const i = (y * Wd + x) * 4; if (px[i + 3] > 60) { R += px[i]; G += px[i + 1]; B += px[i + 2]; n++; } }
+      rows.push([+((L - y) / L).toFixed(4), +(half / L).toFixed(4)]);
+      cols.push(n ? [R / n, G / n, B / n] : [128, 128, 128]);
+    }
+    // soften along the height: the finish's fine brush lines would otherwise turn into rings around the lamp
+    const sm = cols.map((_, i) => { const a = [0, 0, 0]; let n = 0; for (let j = Math.max(0, i - 3); j <= Math.min(cols.length - 1, i + 3); j++) { a[0] += cols[j][0]; a[1] += cols[j][1]; a[2] += cols[j][2]; n++; } return a.map(v => v / n); });
+    cols.splice(0, cols.length, ...sm);
+    const sc = document.createElement("canvas"); sc.width = 4; sc.height = cols.length;
+    const sx = sc.getContext("2d");
+    cols.forEach((c, i) => { sx.fillStyle = `rgb(${c.map(v => Math.round(v)).join(",")})`; sx.fillRect(0, i, 4, 1); });
+    return { rows, img: sc.toDataURL("image/png") };
+  };
+  const glass = { y0: +((L - gB) / L).toFixed(4), y1: +((L - gT) / L).toFixed(4), r: [] };
+  for (let i = 0; i <= 48; i++) glass.r.push(+(hwMax * profWith(F.prof, i / 48) / L).toFixed(4));
+  return {
+    v: 2, cap: part(0, gT), base: part(gB, L), glass, mat: F.mat, capMat: F.capMat || F.mat,
+    waxHot: [...tone(cur.hot)], waxCool: [...tone(cur.cool)], liqTop: [...cur.liqTop], liqBot: [...cur.liqBot],
+    light, glow: ex.glow, metal: ex.metal, depth, wax3: wax3 ? 1 : 0, amount, speed: ex.speed, trans
+  };
+}
+window.__arPayload = arPayload;   // (for checking in a browser)
 
 // Design: Lamp, Room and Share
 {

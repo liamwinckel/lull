@@ -8,6 +8,8 @@ typedef struct LavaCore LavaCore;
 
 /// n wax particles in a bottle of height h (lamp units; the bottle's radius tapers from 0.5 at the bottom to 0.3 at the top).
 LavaCore *lava_create(int n, float h, uint32_t seed);
+/// Same, in a glass of any shape: nr radii (lamp units) evenly from the bottom (y = 0) to the top (y = h).
+LavaCore *lava_create_shaped(int n, float h, uint32_t seed, const float *radii, int nr);
 void lava_destroy(LavaCore *c);
 /// one physics step (the physics were tuned at 120 steps per second; fewer per second is calm slow motion)
 void lava_step(LavaCore *c);
