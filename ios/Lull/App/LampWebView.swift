@@ -211,6 +211,11 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
             // one frame of the lamp's wax for the room
             if #available(iOS 18.0, *) { ARLampViewController.current?.feed(b) }
 
+        case "log":
+            #if DEBUG
+            NSLog("LULLJS %@", (b["msg"] as? String) ?? "")      // test builds: the page's test scripts report here
+            #endif
+
         case "chime":
             LullAudio.shared.chime()
 

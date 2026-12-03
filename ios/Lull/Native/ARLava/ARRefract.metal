@@ -55,3 +55,15 @@ void lullLiquidSurface(realitykit::surface_parameters params) {
     params.surface().set_specular(0);
     params.surface().set_emissive_color(half3(col));
 }
+
+// One rendered AR frame → a BGRA video frame (any size). Encodes to sRGB when the source holds linear colour.
+kernel void lullFrameToVideo(texture2d<float, access::sample> src [[texture(0)]],
+                             texture2d<float, access::write> dst [[texture(1)]],
+                             constant uint &encode [[buffer(0)]],
+                             uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    float3 c = saturate(src.sample(s, (float2(gid) + 0.5) / float2(dst.get_width(), dst.get_height())).rgb);
+    if (encode != 0) c = select(1.055 * pow(c, 1.0 / 2.4) - 0.055, c * 12.92, c <= 0.0031308);
+    dst.write(float4(c, 1), gid);
+}

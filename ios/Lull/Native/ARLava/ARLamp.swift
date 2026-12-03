@@ -86,6 +86,10 @@ final class ARLampViewController: UIViewController {
     private let resetBtn = UIButton(type: .system)
     private var warm: AnchorEntity?               // the lamp drawn tiny out of sight at first, so placing it doesn't stall
     private var moving = false
+    private lazy var recorder = ARRecorder(arView)
+    private weak var shotBtn: UIButton?
+    private var recTimer: Timer?
+    private var recStart = Date()
     private var stirPan: UIPanGestureRecognizer?
     private var lastStir: SIMD2<Float>?
 
@@ -490,7 +494,7 @@ final class ARLampViewController: UIViewController {
     }
     private var placedHint: String {
         moveMode ? "Drag the lamp to slide it · twist to turn it · tap Move again to lock it"
-                 : "Drag through the lamp to stir · tap a blob to split it"
+                 : "Drag through the lamp to stir · tap a blob to split it · hold the shutter to film"
     }
 
     private func endWarm() {
@@ -577,7 +581,11 @@ final class ARLampViewController: UIViewController {
         shot.tintColor = .white
         shot.backgroundColor = UIColor(white: 0, alpha: 0.35)
         shot.layer.cornerRadius = 32
-        shot.addTarget(self, action: #selector(snapshot), for: .touchUpInside)
+        shot.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(snapshot)))   // tap: a photo
+        let rec = UILongPressGestureRecognizer(target: self, action: #selector(record(_:))); rec.minimumPressDuration = 0.3
+        shot.addGestureRecognizer(rec)                                                                  // hold: a video
+        shot.layer.borderColor = UIColor.white.cgColor; shot.layer.borderWidth = 2
+        shotBtn = shot
 
         hint.textColor = .white; hint.font = .systemFont(ofSize: 14, weight: .medium)
         hint.textAlignment = .center; hint.numberOfLines = 2
@@ -623,7 +631,43 @@ final class ARLampViewController: UIViewController {
 
     @objc private func closeTap() {
         ARLampViewController.current = nil; roomSub?.cancel(); roomSub = nil
+        if recorder.isRecording { finishRecording() }
         dismiss(animated: true) { [onClose] in onClose?() }
+    }
+
+    /// hold the shutter to film the lamp in your room; let go to save it
+    @objc private func record(_ g: UILongPressGestureRecognizer) {
+        switch g.state {
+        case .began:
+            recorder.start()
+            guard recorder.isRecording else { return }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            recStart = Date()
+            UIView.animate(withDuration: 0.2) {
+                self.shotBtn?.backgroundColor = UIColor(red: 1, green: 0.23, blue: 0.19, alpha: 0.9)
+                self.shotBtn?.transform = CGAffineTransform(scaleX: 1.18, y: 1.18)
+            }
+            setHint("● Recording 0:00 · let go to save")
+            recTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                let s = Int(Date().timeIntervalSince(self.recStart))
+                self.setHint(String(format: "● Recording %d:%02d · let go to save", s / 60, s % 60))
+                if s >= 60 { self.finishRecording() }               // a minute at most
+            }
+        case .ended, .cancelled, .failed: finishRecording()
+        default: break
+        }
+    }
+    private func finishRecording() {
+        recTimer?.invalidate(); recTimer = nil
+        guard recorder.isRecording else { return }
+        UIView.animate(withDuration: 0.2) { self.shotBtn?.backgroundColor = UIColor(white: 0, alpha: 0.35); self.shotBtn?.transform = .identity }
+        setHint("Saving video…")
+        recorder.stop { [weak self] ok in
+            guard let self else { return }
+            if ok { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+            self.setHint(ok ? "Video saved to Photos" : "Couldn't save the video")
+        }
     }
 
     @objc private func snapshot() {
