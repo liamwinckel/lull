@@ -78,7 +78,7 @@ final class ARLampViewController: UIViewController {
     private var simK: Float = 1                   // lamp heights per simulation unit
     private var stepAcc: Float = 0
     // stirring with a finger
-    private var stirMode = false
+    private var moveMode = false                  // off: touches are for the lava; on: drag moves the lamp, twist turns it
     private var moveGestures: [EntityGestureRecognizer] = []
     private let modeBtn = UIButton(type: .system)
     private let sizeSlider = UISlider()
@@ -115,7 +115,7 @@ final class ARLampViewController: UIViewController {
             let cam = PerspectiveCamera(); cam.camera.fieldOfViewInDegrees = 40
             cam.look(at: [0, 0.2, 0], from: [0, 0.32, 0.9], relativeTo: nil); a.addChild(cam)
             let key = DirectionalLight(); key.light.intensity = 600; key.look(at: .zero, from: [-0.5, 1, 1], relativeTo: nil); a.addChild(key)
-            moveGestures = arView.installGestures([.rotation], for: lampRoot)
+            moveGestures = arView.installGestures([.rotation], for: lampRoot); moveGestures.forEach { $0.isEnabled = false }
             arView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap(_:))))
             setHint("Preview without camera (this device can't do AR)")
             startSim(); return
@@ -445,7 +445,7 @@ final class ARLampViewController: UIViewController {
         js?("window.__lullARPointer && window.__lullARPointer('\(type)', \(p.x), \(p.y))")
     }
     @objc private func pan(_ g: UIPanGestureRecognizer) {
-        guard stirMode else { return }
+        if moveMode { slide(g); return }
         let p = lampPoint(g.location(in: arView))
         switch g.state {
         case .began: if let p { touch("pointerdown", p); lastStir = p }
@@ -454,13 +454,16 @@ final class ARLampViewController: UIViewController {
         }
     }
     @objc private func toggleMode() {
-        stirMode.toggle()
-        moveGestures.forEach { $0.isEnabled = !stirMode }
+        moveMode.toggle()
+        moveGestures.forEach { $0.isEnabled = moveMode }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         syncMode()
-        setHint(stirMode ? "Drag through the lamp to stir the wax" : placedHint)
+        setHint(placedHint)
     }
-    private var placedHint: String { "Hold the lamp to move it · twist to turn · tap a blob to split it" }
+    private var placedHint: String {
+        moveMode ? "Drag to slide the lamp · twist to turn it · tap Move again to lock it"
+                 : "Drag through the lamp to stir · tap a blob to split it"
+    }
 
     private func endWarm() {
         guard let w = warm else { return }
@@ -470,23 +473,20 @@ final class ARLampViewController: UIViewController {
     private func applySize() { lampRoot.scale = SIMD3(repeating: sizeSlider.value) }
     @objc private func sizeChanged() { if warm == nil { applySize() } }
 
-    /// hold the lamp, then slide it across the table
-    @objc private func hold(_ g: UILongPressGestureRecognizer) {
-        guard let a = anchor, !stirMode, !preview else { return }
+    /// Move mode: drag anywhere and the lamp slides with your finger across the table it stands on
+    private func slide(_ g: UIPanGestureRecognizer) {
+        guard let a = anchor, !preview else { return }
         let pt = g.location(in: arView)
         switch g.state {
         case .began:
-            guard arView.hitTest(pt).contains(where: { $0.entity === lampRoot }), let h = onTable(pt, a) else { return }
-            grab = a.position(relativeTo: nil) - h
-            moving = true; UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            setHint("Slide to move it, let go to set it down")
+            guard let h = onTable(pt, a) else { return }
+            grab = a.position(relativeTo: nil) - h; moving = true
         case .changed:
-            // slides across the same tabletop it stands on: never sinks into it or jumps to the floor
+            // stays level on its own tabletop: never sinks into it or jumps to the floor
             guard moving, let h = onTable(pt, a) else { return }
             let y = a.position(relativeTo: nil).y, p = h + grab
             a.setPosition([p.x, y, p.z], relativeTo: nil)
-        default:
-            if moving { moving = false; UIImpactFeedbackGenerator(style: .soft).impactOccurred(); setHint(placedHint) }
+        default: moving = false
         }
     }
 
@@ -505,16 +505,16 @@ final class ARLampViewController: UIViewController {
         lampRoot.orientation = simd_quatf(angle: 0, axis: [0, 1, 0]); applySize()
         if preview { return }
         if let a = anchor { lampRoot.removeFromParent(); arView.scene.removeAnchor(a); anchor = nil }
-        if stirMode { stirMode = false; syncMode() }
+        if moveMode { moveMode = false; moveGestures.forEach { $0.isEnabled = false }; syncMode() }
         modeBtn.isHidden = true; sizeSlider.isHidden = true; resetBtn.isHidden = true
         setHint("Find a table or the floor, then tap to place your lamp")
     }
     private func syncMode() {
         var c = UIButton.Configuration.filled()
-        c.title = stirMode ? "Stirring" : "Stir"; c.image = UIImage(systemName: stirMode ? "hand.draw.fill" : "hand.draw")
+        c.title = moveMode ? "Moving" : "Move"; c.image = UIImage(systemName: moveMode ? "arrow.up.and.down.and.arrow.left.and.right" : "lock.fill")
         c.imagePadding = 6; c.cornerStyle = .capsule
-        c.baseBackgroundColor = stirMode ? color(look.waxHot) : UIColor(white: 0, alpha: 0.4)
-        c.baseForegroundColor = stirMode ? UIColor(white: 0.08, alpha: 1) : .white
+        c.baseBackgroundColor = moveMode ? color(look.waxHot) : UIColor(white: 0, alpha: 0.4)
+        c.baseForegroundColor = moveMode ? UIColor(white: 0.08, alpha: 1) : .white
         modeBtn.configuration = c
     }
 
@@ -525,7 +525,7 @@ final class ARLampViewController: UIViewController {
         if anchor != nil, let p = lampPoint(pt) {   // a tap on the lamp: like tapping the lava (a blob splits)
             touch("pointerdown", p); touch("pointerup", p); UIImpactFeedbackGenerator(style: .soft).impactOccurred(); return
         }
-        if preview { return }
+        if preview || (anchor != nil && !moveMode) { return }     // locked: a stray tap never moves the lamp
         guard let r = arView.raycast(from: pt, allowing: .estimatedPlane, alignment: .horizontal).first else {
             setHint("Point at a table or the floor, then tap"); return
         }
@@ -544,11 +544,11 @@ final class ARLampViewController: UIViewController {
             arView.scene.addAnchor(a)
             anchor = a
             if moveGestures.isEmpty { moveGestures = arView.installGestures([.rotation], for: lampRoot) }
-            moveGestures.forEach { $0.isEnabled = !stirMode }
+            moveGestures.forEach { $0.isEnabled = moveMode }
             modeBtn.isHidden = false; sizeSlider.isHidden = false; resetBtn.isHidden = false
             UIImpactFeedbackGenerator(style: .soft).impactOccurred()
         }
-        setHint(stirMode ? "Drag through the lamp to stir the wax" : placedHint)
+        setHint(placedHint)
     }
 
     // MARK: overlay
@@ -587,8 +587,7 @@ final class ARLampViewController: UIViewController {
         resetBtn.tintColor = .white; resetBtn.backgroundColor = UIColor(white: 0, alpha: 0.35); resetBtn.layer.cornerRadius = 22
         resetBtn.addTarget(self, action: #selector(resetTap), for: .touchUpInside)
         resetBtn.isHidden = !preview
-        let holdG = UILongPressGestureRecognizer(target: self, action: #selector(hold(_:))); holdG.minimumPressDuration = 0.35
-        arView.addGestureRecognizer(holdG)
+
         let panG = UIPanGestureRecognizer(target: self, action: #selector(pan(_:))); panG.maximumNumberOfTouches = 1
         arView.addGestureRecognizer(panG)
         for v in [close, shot, hint, modeBtn, sizeSlider, resetBtn] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }

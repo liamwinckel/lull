@@ -96,6 +96,7 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         v.isPaused = true
         web.insertSubview(v, at: 0)
         view = v
+        if let b = pendingScene { pendingScene = nil; setScene(b) }   // the room you left it in, from the first frame
         #if DEBUG
         hud.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
         hud.textColor = UIColor(white: 1, alpha: 0.8); hud.backgroundColor = UIColor(white: 0, alpha: 0.4)
@@ -144,8 +145,10 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
     }
 
     /// A new scene picture from the page (JPEG data URL), loaded off the main thread.
+    private var pendingScene: [String: Any]?      // a background sent before the view existed (at launch)
     func setScene(_ b: [String: Any]) {
-        guard let dev = view?.device, let s = b["img"] as? String, let comma = s.firstIndex(of: ","),
+        guard let dev = view?.device else { pendingScene = b; return }
+        guard let s = b["img"] as? String, let comma = s.firstIndex(of: ","),
               let data = Data(base64Encoded: String(s[s.index(after: comma)...])) else { return }
         MTKTextureLoader(device: dev).newTexture(data: data, options: [.SRGB: false, .origin: MTKTextureLoader.Origin.topLeft]) { tex, _ in
             DispatchQueue.main.async { if let tex { self.sceneTex = tex } }
