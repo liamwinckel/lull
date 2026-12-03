@@ -277,6 +277,7 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
             fe.endEncoding()
         }
 
+        var froze = false
         if freezeReq {
             freezeReq = false
             if freezeTex?.width != Int(ds.width) || freezeTex?.height != Int(ds.height), let dev = view.device {
@@ -296,12 +297,21 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
                     bx.withUnsafeBytes { ze.setFragmentBytes($0.baseAddress!, length: $0.count, index: 3) }
                     ze.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
                     ze.endEncoding()
-                    freezeT0 = now
+                    freezeT0 = now; froze = true
                 }
             }
         }
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { cb.commit(); return }
+        // the frame a dissolve starts: this picture was just drawn into the kept copy, so show that (one render, not two)
+        if froze, let fz = freezePipeline, let ft = freezeTex {
+            var one: Float = 1
+            enc.setRenderPipelineState(fz); enc.setFragmentTexture(ft, index: 0); enc.setFragmentBytes(&one, length: 4, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            enc.endEncoding()
+            cb.present(drawable); cb.commit()
+            return
+        }
         enc.setRenderPipelineState(pipeline)
         enc.setFragmentTexture(fieldA, index: 0); enc.setFragmentTexture(fieldB, index: 1); enc.setFragmentTexture(sceneTex ?? blankTex, index: 2)
         u.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 0) }

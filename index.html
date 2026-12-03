@@ -1499,6 +1499,9 @@ function renderFrames() {
   // only rebuild the thumbnails when they'd actually look different (switching lamps just moves the highlight)
   const key = JSON.stringify([Object.keys(lampMods).length ? frameId : "", lampMods, th.hot, th.liqTop, th.liqBot, myLamps.map(l => l.id + l.name)]);
   if (key === framesKey && box.children.length) { mark(); return; }
+  // the thumbnails are only rebuilt while Design is open: rebuilding two dozen lamp pictures on every preset
+  // was enough to stall the lava
+  if (!(sheetOpen && openCard === "lamp") && box.children.length) { mark(); return; }   // Design rebuilds them when it opens
   framesKey = key; box.innerHTML = "";
   for (const F0 of [...FRAMES, ...myLamps]) {
     const F = F0.id === frameId ? curFrame() : F0, mine = F0.id.startsWith("my");
