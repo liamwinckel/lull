@@ -132,7 +132,10 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
             LavaRenderer.shared.glide(b)
 
         case "dissolve":
-            LavaRenderer.shared.dissolve(waitScene: (b["wait"] as? Bool) ?? false)
+            LavaRenderer.shared.dissolve(waitScene: (b["wait"] as? Bool) ?? false, waitFrame: (b["waitFrame"] as? Bool) ?? false)
+
+        case "frameTex":
+            LavaRenderer.shared.setFrame(b)
 
         case "metalOn":
             LavaRenderer.shared.setOn(b["on"] as? Bool ?? false)

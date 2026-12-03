@@ -304,3 +304,12 @@ fragment float4 lavaFragment(LavaVOut in [[stage_in]], constant LavaU &U [[buffe
 fragment float4 freezeFragment(LavaVOut in [[stage_in]], texture2d<float> t [[texture(0)]], constant float &a [[buffer(0)]]) {
     return float4(t.read(uint2(in.pos.xy)).rgb, a);
 }
+
+// The lamp's cap, base and table reflection (a picture the page makes), drawn over the lava in the same pass and
+// moved by the same glide, so frame and lava can never part. Premultiplied colour.
+fragment float4 frameFragment(LavaVOut in [[stage_in]], constant LavaU &U [[buffer(0)]], texture2d<float> t [[texture(0)]]) {
+    constexpr sampler lin(filter::linear, mip_filter::linear, address::clamp_to_zero);
+    float2 uRes = U.a.xy;
+    float2 sp = float2(in.pos.x, uRes.y - in.pos.y), p = (sp - U.v.xy) / U.v.z;
+    return t.sample(lin, float2(p.x / uRes.x, 1.0 - p.y / uRes.y));
+}

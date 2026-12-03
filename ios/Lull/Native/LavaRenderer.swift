@@ -80,6 +80,15 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
             ca.sourceAlphaBlendFactor = .one; ca.destinationAlphaBlendFactor = .oneMinusSourceAlpha
             freezePipeline = try? dev.makeRenderPipelineState(descriptor: zd)
         }
+        if let ff2 = lib.makeFunction(name: "frameFragment") {
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = vf; d.fragmentFunction = ff2
+            let ca = d.colorAttachments[0]!
+            ca.pixelFormat = v.colorPixelFormat; ca.isBlendingEnabled = true
+            ca.sourceRGBBlendFactor = .one; ca.destinationRGBBlendFactor = .oneMinusSourceAlpha
+            ca.sourceAlphaBlendFactor = .one; ca.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            framePipeline = try? dev.makeRenderPipelineState(descriptor: d)
+        }
         v.delegate = self
         v.isOpaque = true
         v.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
@@ -145,13 +154,51 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
     }
 
     /// A new scene picture from the page (JPEG data URL), loaded off the main thread.
+    // the lamp's frame as a picture (see frameFragment); a change waits until any dissolve has kept the old one
+    private var framePipeline: MTLRenderPipelineState?
+    private var frameTex: MTLTexture?
+    private var frameNext: MTLTexture??                     // .some(nil) = take it away
+    private var frameGen = 0
+    private let frameQ = DispatchQueue(label: "lull.frame", qos: .userInitiated)
+    private func applyFrame(_ t: MTLTexture?) {
+        if freezeReq { frameNext = .some(t) } else { frameTex = t }
+        if let v = view, v.isPaused, !v.isHidden, !frames.isEmpty { v.isPaused = false }
+    }
+    func setFrame(_ b: [String: Any]) {
+        frameGen += 1; let gen = frameGen
+        if b["off"] as? Bool == true { applyFrame(nil); return }
+        guard let dev = view?.device, let queue, let s = b["img"] as? String, let key = b["key"] as? String,
+              let comma = s.firstIndex(of: ","), let data = Data(base64Encoded: String(s[s.index(after: comma)...])) else { return }
+        frameQ.async { [weak self] in
+            // decode into premultiplied RGBA, upload, and build mipmaps (it's drawn smaller when the lamp moves aside)
+            guard let src = CGImageSourceCreateWithData(data as CFData, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return }
+            let w = img.width, h = img.height
+            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  let px = ctx.data else { return }
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+            let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: true)
+            td.usage = .shaderRead
+            guard let tex = dev.makeTexture(descriptor: td) else { return }
+            tex.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: px, bytesPerRow: w * 4)
+            if let cb = queue.makeCommandBuffer(), let bl = cb.makeBlitCommandEncoder() { bl.generateMipmaps(for: tex); bl.endEncoding(); cb.commit(); cb.waitUntilCompleted() }
+            DispatchQueue.main.async {
+                guard let self, gen == self.frameGen else { return }
+                self.applyFrame(tex)
+                self.waitFrame = false; self.releaseHold()
+                let k = key.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "'", with: "")
+                self.js?("window.__lullFrameReady && window.__lullFrameReady('\(k)')")
+            }
+        }
+    }
+
     private var pendingScene: [String: Any]?      // a background sent before the view existed (at launch)
     func setScene(_ b: [String: Any]) {
         guard let dev = view?.device else { pendingScene = b; return }
         guard let s = b["img"] as? String, let comma = s.firstIndex(of: ","),
               let data = Data(base64Encoded: String(s[s.index(after: comma)...])) else { return }
         MTKTextureLoader(device: dev).newTexture(data: data, options: [.SRGB: false, .origin: MTKTextureLoader.Origin.topLeft]) { tex, _ in
-            DispatchQueue.main.async { if let tex { self.sceneTex = tex }; self.releaseHold() }
+            DispatchQueue.main.async { if let tex { self.sceneTex = tex }; self.waitScene = false; self.releaseHold() }
         }
     }
 
@@ -167,6 +214,12 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         glA = a; glB = e; glT0 = CACurrentMediaTime() + ((b["delay"] as? NSNumber)?.doubleValue ?? 0); glDur = max(0.05, (b["dur"] as? NSNumber)?.doubleValue ?? 0.62)
         if let v = view, v.isPaused, !v.isHidden, !frames.isEmpty { v.isPaused = false }
     }
+    private func drawFrame(_ e: MTLRenderCommandEncoder, _ u: [Float]) {
+        guard let fp = framePipeline, let ft = frameTex else { return }
+        e.setRenderPipelineState(fp); e.setFragmentTexture(ft, index: 0)
+        u.withUnsafeBytes { e.setFragmentBytes($0.baseAddress!, length: $0.count, index: 0) }
+        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+    }
     /// CSS cubic-bezier(0.16, 1, 0.3, 1), exactly as the page's animation runs it
     private func glideEase(_ x: Double) -> Double {
         if x <= 0 { return 0 }; if x >= 1 { return 1 }
@@ -181,15 +234,15 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         return ((ay * t + by) * t + cy) * t
     }
 
-    /// a dissolve waiting for its new room: the old picture holds until the room arrives, then all of it melts at once
-    private var freezeHold = false, holdDeadline = 0.0
+    /// a dissolve waiting for its new room and/or lamp: the old picture holds until they arrive, then all of it melts at once
+    private var freezeHold = false, holdDeadline = 0.0, waitScene = false, waitFrame = false
     private func releaseHold() {
-        guard freezeHold else { return }
+        guard freezeHold, !waitScene, !waitFrame else { return }
         freezeHold = false; freezeT0 = CACurrentMediaTime()
         js?("window.__lullFrozen && window.__lullFrozen()")
     }
-    func dissolve(waitScene: Bool = false) {
-        if waitScene { freezeHold = true; holdDeadline = CACurrentMediaTime() + 0.6 }
+    func dissolve(waitScene ws: Bool = false, waitFrame wf: Bool = false) {
+        if ws || wf { freezeHold = true; waitScene = ws; waitFrame = wf; holdDeadline = CACurrentMediaTime() + 0.8 }
         freezeReq = true; if let v = view, v.isPaused, !v.isHidden, !frames.isEmpty { v.isPaused = false } }
 
     /// One frame of state from the page.
@@ -339,8 +392,10 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
                     bubbles.withUnsafeBytes { ze.setFragmentBytes($0.baseAddress!, length: $0.count, index: 2) }
                     bx.withUnsafeBytes { ze.setFragmentBytes($0.baseAddress!, length: $0.count, index: 3) }
                     ze.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                    drawFrame(ze, u)                                  // the kept picture holds the old lamp too
                     ze.endEncoding()
                     freezeT0 = now; froze = true
+                    if let n = frameNext { frameTex = n; frameNext = nil }   // now the new lamp can come in underneath
                 }
             }
         }
@@ -363,7 +418,8 @@ final class LavaRenderer: NSObject, MTKViewDelegate {
         bubbles.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 2) }
         bx.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 3) }
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        if freezeHold, now > holdDeadline { releaseHold() }              // the room never came: melt anyway
+        drawFrame(enc, u)
+        if freezeHold, now > holdDeadline { waitScene = false; waitFrame = false; releaseHold() }              // the room never came: melt anyway
         let fk = freezeHold ? 0 : (now - freezeT0) / freezeDur
         if fk < 1, let fz = freezePipeline, let ft = freezeTex, ft.width == Int(ds.width) {
             var a = Float(1 - fk * fk * (3 - 2 * fk))              // smooth melt from the old picture
