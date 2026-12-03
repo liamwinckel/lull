@@ -63,6 +63,7 @@ final class ARLampViewController: UIViewController {
     /// the one on screen, for the lamp's frames
     static weak var current: ARLampViewController?
     private var feedBusy = false
+    private var blobs: [(u: Float, v: Float, p: SIMD3<Float>, r: Float)] = []   // this frame's lobes: the page's place, and where they are in 3D (lamp heights)
     private var room: RoomTexture?                // the camera's picture, for the liquid to look through
     private var roomSub: Cancellable?
     private let look: Look
@@ -151,6 +152,7 @@ final class ARLampViewController: UIViewController {
             guard let self else { return }
             let n = raw.count / 5
             var balls = [Float](repeating: 0, count: max(n, 1) * 5)
+            var placed: [(u: Float, v: Float, p: SIMD3<Float>, r: Float)] = []
             for i in 0..<n {
                 let u = raw[i * 5], v = raw[i * 5 + 1], r = raw[i * 5 + 2], ht = raw[i * 5 + 3], id = Int(raw[i * 5 + 4])
                 // the lamp is flat: each blob gets its own steady place a little in front of or behind the middle,
@@ -158,14 +160,17 @@ final class ARLampViewController: UIViewController {
                 let t = max(0, min(1, (v - y0) / max(y1 - y0, 1e-3))), f = t * Float(gr.count - 1), j = min(Int(f), gr.count - 2)
                 let wall = gr[j] + (gr[j + 1] - gr[j]) * (f - Float(j))
                 let h = Float((id &* 2654435761) & 0xffff) / 65535 - 0.5
-                let z = h * max(0, wall - abs(u) - r * 0.8) * 0.9
-                balls[i * 5] = u / k; balls[i * 5 + 1] = (v - y0) / k; balls[i * 5 + 2] = z / k; balls[i * 5 + 3] = r / k; balls[i * 5 + 4] = ht
+                var x = u, z = h * max(0, wall - abs(u) - r * 0.8) * 0.9
+                let d = (x * x + z * z).squareRoot(), room = max(0, wall * 0.97 - r)   // keep each blob wholly inside the glass
+                if d > room, d > 1e-5 { x *= room / d; z *= room / d }
+                placed.append((u, v, SIMD3(x, v, z), r))
+                balls[i * 5] = x / k; balls[i * 5 + 1] = (v - y0) / k; balls[i * 5 + 2] = z / k; balls[i * 5 + 3] = r / k; balls[i * 5 + 4] = ht
             }
             var ni: Int32 = 0
             let nv = self.vbuf.withUnsafeMutableBufferPointer { vb in self.ibuf.withUnsafeMutableBufferPointer { ib in balls.withUnsafeBufferPointer { bb in
                 lava_mesh_balls(c, bb.baseAddress, Int32(n), vb.baseAddress, Int32(self.maxV), ib.baseAddress, Int32(self.maxI), &ni) } } }
             let v = Array(self.vbuf[0..<Int(nv) * 8]), ix = Array(self.ibuf[0..<Int(ni)])
-            DispatchQueue.main.async { self.upload(v, ix); self.feedBusy = false }
+            DispatchQueue.main.async { self.upload(v, ix); self.blobs = placed; self.feedBusy = false }
         }
     }
 
@@ -435,11 +440,34 @@ final class ARLampViewController: UIViewController {
 
     // MARK: stirring
 
-    /// where a touch meets the lamp: across and up, in lamp heights (nil if it misses)
+    /// The finger's line of sight in the lamp's own space (lamp heights).
+    private func bodyRay(_ pt: CGPoint) -> (o: SIMD3<Float>, d: SIMD3<Float>)? {
+        guard anchor != nil, let r = arView.ray(through: pt) else { return nil }
+        let o = body.convert(position: r.origin, from: nil), e = body.convert(position: r.origin + r.direction, from: nil)
+        return (o, simd_normalize(e - o))
+    }
+    /// where a touch meets the lamp, as the lamp's page sees it (across and up, lamp heights): the middle of the glass,
+    /// facing you, so dragging left and right stirs left and right however the lamp is turned
     private func lampPoint(_ pt: CGPoint) -> SIMD2<Float>? {
-        guard let hit = arView.hitTest(pt).first(where: { $0.entity === lampRoot }) else { return nil }
-        let l = body.convert(position: hit.position, from: nil)
-        return SIMD2(l.x, l.y)
+        guard let (o, d) = bodyRay(pt) else { return nil }
+        var n = SIMD3<Float>(o.x, 0, o.z); if simd_length(n) < 1e-4 { n = [0, 0, 1] }; n = simd_normalize(n)
+        let den = simd_dot(d, n); guard abs(den) > 1e-4 else { return nil }
+        let t = -simd_dot(o, n) / den; guard t > 0 else { return nil }
+        let h = o + d * t, right = simd_normalize(simd_cross(SIMD3<Float>(0, 1, 0), n))
+        let u = simd_dot(h, right)
+        guard h.y > look.glassY0 - 0.05, h.y < look.glassY1 + 0.05, abs(u) < (look.glassR.max() ?? 0.2) * 1.4 else { return nil }
+        return SIMD2(u, h.y)
+    }
+    /// the blob a tap lands on, at its own place in the page (so the right one splits from any side)
+    private func blobAt(_ pt: CGPoint) -> SIMD2<Float>? {
+        guard let (o, d) = bodyRay(pt) else { return nil }
+        var best: (t: Float, p: SIMD2<Float>)?
+        for b in blobs where b.r > 0.002 {
+            let w = b.p - o, t = simd_dot(w, d); if t <= 0 { continue }
+            let miss = simd_length(w - d * t)
+            if miss < b.r * 1.35 + 0.012, best == nil || t < best!.t { best = (t, SIMD2(b.u, b.v)) }
+        }
+        return best?.p
     }
     private func touch(_ type: String, _ p: SIMD2<Float>) {
         js?("window.__lullARPointer && window.__lullARPointer('\(type)', \(p.x), \(p.y))")
@@ -505,7 +533,7 @@ final class ARLampViewController: UIViewController {
 
     @objc private func tap(_ g: UITapGestureRecognizer) {
         let pt = g.location(in: arView)
-        if anchor != nil, let p = lampPoint(pt) {   // a tap on the lamp: like tapping the lava (a blob splits)
+        if anchor != nil, !moveMode, let p = blobAt(pt) ?? lampPoint(pt) {   // a tap on a blob: it splits, like on screen
             touch("pointerdown", p); touch("pointerup", p); UIImpactFeedbackGenerator(style: .soft).impactOccurred(); return
         }
         if preview || (anchor != nil && !moveMode) { return }     // locked: a stray tap never moves the lamp
@@ -559,7 +587,7 @@ final class ARLampViewController: UIViewController {
         modeBtn.addTarget(self, action: #selector(toggleMode), for: .touchUpInside)
         modeBtn.isHidden = !preview; syncMode()
 
-        sizeSlider.minimumValue = 0.4; sizeSlider.maximumValue = 1.8; sizeSlider.value = 1
+        sizeSlider.minimumValue = 0.3; sizeSlider.maximumValue = 5; sizeSlider.value = 1
         sizeSlider.minimumValueImage = UIImage(systemName: "minus.magnifyingglass"); sizeSlider.maximumValueImage = UIImage(systemName: "plus.magnifyingglass")
         sizeSlider.tintColor = color(look.waxHot); sizeSlider.minimumTrackTintColor = color(look.waxHot)
         sizeSlider.maximumTrackTintColor = UIColor(white: 1, alpha: 0.3)

@@ -17,7 +17,7 @@ static const float HEAT = 0.06f, HEATH = 0.15f, HEATR = 0.4f;
 static const float COOL = 0.001f, COOLTOP = 0.06f, COOLFROM = 0.7f, AMB = 0.12f, COND = 0.002f;
 
 // surface grid
-#define CS 0.034f           // cell size (lamp units)
+#define CS 0.022f           // cell size (lamp units): fine enough that even small blobs come out round
 #define KR 0.085f           // splat radius
 #define ISO 1.1f            // surface level (a lone particle stays below it, so stray beads don't show)
 
@@ -291,5 +291,29 @@ int lava_mesh_balls(LavaCore *c, const float *balls, int n, float *verts, int ma
           float q = 1 - d2 / R2, w = q * q * q * 2.646f; size_t g = (size_t)i + PX * ((size_t)j + PY * k);
           c->F[g] += w; c->FT[g] += w * ht; } } }
   }
-  return polygonize(c, 1.0f, verts, maxVerts, indices, maxIndices, outIndexCount);
+  int nv = polygonize(c, 1.0f, verts, maxVerts, indices, maxIndices, outIndexCount);
+  // The grid only roughs the surface out (a small blob spans a few cells and would look faceted).
+  // We know the exact field, so pull every vertex onto the true surface and take its true normal: round, smooth wax.
+  for (int v = 0; v < nv; v++) {
+    float *o = verts + (size_t)v * 8, px = o[0], py = o[1], pz = o[2], gx = 0, gy = 0, gz = 0;
+    for (int it = 0; it < 3; it++) {
+      float f = 0; gx = gy = gz = 0;
+      for (int b = 0; b < n; b++) {
+        const float *B = balls + b * 5; float r = B[3]; if (r <= 0) continue;
+        float R2 = r * r * 3.61f, dx = px - B[0], dy = py - B[1], dz = pz - B[2], d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 >= R2) continue;
+        float q = 1 - d2 / R2, k = 2.646f * 3 * q * q * (-2.0f / R2);
+        f += 2.646f * q * q * q; gx += k * dx; gy += k * dy; gz += k * dz;
+      }
+      float g2 = gx * gx + gy * gy + gz * gz; if (g2 < 1e-10f) break;
+      float s = (f - 1.0f) / g2, sx = s * gx, sy = s * gy, sz = s * gz, sl = sqrtf(sx * sx + sy * sy + sz * sz);
+      if (sl > CS) { float m = CS / sl; sx *= m; sy *= m; sz *= m; }   // never further than a cell
+      px -= sx; py -= sy; pz -= sz;
+      if (sl < 1e-4f) break;
+    }
+    float gl = sqrtf(gx * gx + gy * gy + gz * gz);
+    o[0] = px; o[1] = py; o[2] = pz;
+    if (gl > 1e-6f) { o[3] = -gx / gl; o[4] = -gy / gl; o[5] = -gz / gl; }
+  }
+  return nv;
 }
