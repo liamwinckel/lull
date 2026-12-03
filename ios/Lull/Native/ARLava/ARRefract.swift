@@ -22,7 +22,7 @@ final class RoomTexture {
         let d = TextureResource.DrawableQueue.Descriptor(pixelFormat: .rgba8Unorm, width: width, height: height,
                                                          usage: [.shaderRead, .shaderWrite, .renderTarget], mipmapsMode: .none)
         guard let dq = try? TextureResource.DrawableQueue(d) else { return nil }
-        dq.allowsNextDrawableTimeout = false
+        dq.allowsNextDrawableTimeout = true                  // never wait on the main thread: skip a frame instead
         drawables = dq
         // starts as a dim room until the camera's first picture arrives
         let ctx = CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8, space: CGColorSpaceCreateDeviceRGB(),
@@ -31,22 +31,25 @@ final class RoomTexture {
         guard let img = ctx?.makeImage(), let t = try? TextureResource.generate(from: img, options: .init(semantic: .raw)) else { return nil }
         texture = t
         CVMetalTextureCacheCreate(nil, nil, dev, nil, &cache)
+        t.replace(withDrawables: dq)                         // RealityKit now draws whatever this queue presents
     }
 
-    private var attached = false
+    private var busy = false                                  // one camera frame at a time (main thread)
 
     /// Copies this camera frame in, as seen on a screen of this size and orientation.
     func update(_ frame: ARFrame, viewport: CGSize, orientation: UIInterfaceOrientation) {
-        guard let cache, let drawable = try? drawables.nextDrawable() else { return }
-        if !attached { texture.replace(withDrawables: drawables); attached = true }
+        guard !busy, let cache, let drawable = try? drawables.nextDrawable() else { return }
         let px = frame.capturedImage
+        var keep: [CVMetalTexture] = []                      // the camera's planes stay alive until the GPU is done
         func plane(_ i: Int, _ f: MTLPixelFormat) -> MTLTexture? {
             var t: CVMetalTexture?
             CVMetalTextureCacheCreateTextureFromImage(nil, cache, px, nil, f, CVPixelBufferGetWidthOfPlane(px, i), CVPixelBufferGetHeightOfPlane(px, i), i, &t)
+            if let t { keep.append(t) }
             return t.flatMap(CVMetalTextureGetTexture)
         }
         guard let yT = plane(0, .r8Unorm), let cT = plane(1, .rg8Unorm),
-              let cb = queue.makeCommandBuffer(), let enc = cb.makeComputeCommandEncoder() else { return }
+              let cb = queue.makeCommandBuffer(), let enc = cb.makeComputeCommandEncoder() else { drawable.present(); return }
+        busy = true
         let t = frame.displayTransform(for: orientation, viewportSize: viewport).inverted()   // screen → camera picture
         var xf = simd_float3x3(SIMD3(Float(t.a), Float(t.b), 0), SIMD3(Float(t.c), Float(t.d), 0), SIMD3(Float(t.tx), Float(t.ty), 1))
         enc.setComputePipelineState(pipe)
@@ -55,7 +58,7 @@ final class RoomTexture {
         let w = drawable.texture.width, h = drawable.texture.height
         enc.dispatchThreadgroups(MTLSize(width: (w + 15) / 16, height: (h + 15) / 16, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
         enc.endEncoding()
-        cb.addCompletedHandler { _ in drawable.present() }
+        cb.addCompletedHandler { [weak self] _ in _ = keep; DispatchQueue.main.async { drawable.present(); self?.busy = false } }
         cb.commit()
     }
 }
