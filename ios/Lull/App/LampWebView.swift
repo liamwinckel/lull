@@ -282,6 +282,7 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
                                        liqBot: b["liqBot"] as? String ?? "#3a0a12")
             if p != LullShared.palette { LullShared.palette = p; WidgetReloader.reloadSoon() }
             LiveSession.shared.palette = p
+            WatchSync.shared.send(name: p.name, hot: p.hot, cool: p.cool, liqTop: p.liqTop, liqBot: p.liqBot)   // the watch follows
 
         default: break
         }

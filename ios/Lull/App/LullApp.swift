@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         LiveSession.endAll(wait: false)      // nothing left over from a run that was quit or crashed
         LullAudio.shared.configureSession()
         _ = Store.shared                       // start listening for purchases right away
+        WatchSync.shared.start()               // Lull on Apple Watch follows the look on screen
         NowPlaying.shared.setUpRemoteCommands()
         // play / pause from the lava Live Activity
         LullShared.toggleSound = { LullAudio.shared.setPlaying(!NowPlaying.shared.playing) }
