@@ -23,7 +23,11 @@ struct LampWebView: UIViewRepresentable {
         web.scrollView.isScrollEnabled = false
         web.scrollView.bounces = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.scrollView.minimumZoomScale = 1
+        web.scrollView.maximumZoomScale = 1
+        web.scrollView.bouncesZoom = false
         web.allowsLinkPreview = false
+        context.coordinator.pinPageWhenKeyboardCloses(web)
         #if DEBUG
         if #available(iOS 16.4, *) { web.isInspectable = true }   // Safari > Develop can inspect the lamp
         #endif
@@ -56,6 +60,25 @@ final class LampBridge: NSObject, WKScriptMessageHandler {
 
     func run(_ js: String) {
         webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    /// Typing a name scrolls the page up to show the field (WebKit does this even with scrolling off) and doesn't
+    /// always scroll it back, leaving the menus shifted. When the keyboard goes, put the page back exactly in place.
+    private var keyboardObservers: [NSObjectProtocol] = []
+    func pinPageWhenKeyboardCloses(_ web: WKWebView) {
+        let settle: (Notification) -> Void = { [weak web] _ in
+            MainActor.assumeIsolated {
+                guard let web else { return }
+                let sv = web.scrollView
+                if sv.zoomScale != 1 { sv.setZoomScale(1, animated: false) }
+                if sv.contentOffset != .zero { sv.setContentOffset(.zero, animated: false) }
+            }
+        }
+        let nc = NotificationCenter.default
+        keyboardObservers = [
+            nc.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main, using: settle),
+            nc.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main, using: settle),
+        ]
     }
 
     nonisolated func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {

@@ -3988,7 +3988,7 @@ const PW = (() => {
   $("#pwCode").addEventListener("submit", e => {
     e.preventDefault();
     const c = $("#pwCodeIn").value.trim().toUpperCase();
-    if (c === "LAVA100") { store.set("pwSeen", true); $("#pwCodeIn").value = ""; $("#pwCode").classList.remove("show"); grant("life", "Code accepted · Premium unlocked for good"); }
+    if (c === "LAVA100") { store.set("pwSeen", true); $("#pwCodeIn").value = ""; $("#pwCodeIn").blur(); $("#pwCode").classList.remove("show"); grant("life", "Code accepted · Premium unlocked for good"); }
     else { $("#pwCodeIn").value = ""; showToast("That code didn't work"); }
   });
   $("#pwX").addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); store.set("pwSeen", true); hide(); });
@@ -4569,6 +4569,25 @@ document.addEventListener("visibilitychange", () => {
   else { last = performance.now(); if (started && soundOn) audio.wake(); keepAwake(); setTimeout(heal, 200); }
 });
 window.addEventListener("resize", resize);
+// typing a name: iOS scrolls the page up to show the field and can leave it there after the keyboard closes,
+// with the menus shifted and the top buttons half off screen. Once no text field has focus, put it back.
+{
+  const typing = () => { const a = document.activeElement; return !!(a && a.matches && a.matches("input:not([type=range]):not([type=checkbox]),textarea")); };
+  const settle = () => {
+    if (typing()) return;
+    if (scrollX || scrollY) scrollTo(0, 0);
+    document.documentElement.scrollTop = 0; document.body.scrollTop = 0;
+    // iOS scrolls overflow-hidden wrappers (#app) to reveal a focused field and never scrolls them back
+    const app = $("#app"); if (app && (app.scrollTop || app.scrollLeft)) { app.scrollTop = 0; app.scrollLeft = 0; }
+    resize();
+  };
+  { const app = $("#app"); if (app) app.addEventListener("scroll", () => { if (!typing()) settle(); }, { passive: true }); }
+  document.addEventListener("focusout", e => { if (e.target && e.target.matches && e.target.matches("input,textarea")) { setTimeout(settle, 60); setTimeout(settle, 400); } });
+  if (window.visualViewport) {
+    const vv = visualViewport, check = () => { if (!typing() && (vv.offsetTop || scrollY || vv.height >= innerHeight - 1)) settle(); };
+    vv.addEventListener("resize", check); vv.addEventListener("scroll", check);
+  }
+}
 window.addEventListener("orientationchange", () => setTimeout(resize, 300));
 
 if (NATIVE) setTimeout(() => { nat("ready"); { const t = themeById(themeId); nat("theme", { name: t.name || themeId, hot: t.hot, cool: t.cool, liqTop: t.liqTop, liqBot: t.liqBot }); } }, 300);
